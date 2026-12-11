@@ -4,10 +4,10 @@
 //  - YouTube Music songs: direct audio stream in a plain <audio> element (background play).
 //    The official embedded iframe player is NOT used anywhere — it stops in background.
 // Like the app's router (Routing.kt), a song that can't play on its source fails over to a match on the other one.
-import * as api from './api.js?v=15';
-import { settings, setSetting, addHistory, saveSession, loadSession, lean } from './store.js?v=15';
-import { downloadUrl } from './downloads.js?v=15';
-import { fetchSegments, segmentAt, fadeVolumes } from './playerfx.js?v=15';
+import * as api from './api.js?v=16';
+import { settings, setSetting, addHistory, saveSession, loadSession, lean } from './store.js?v=16';
+import { downloadUrl } from './downloads.js?v=16';
+import { fetchSegments, segmentAt, fadeVolumes } from './playerfx.js?v=16';
 
 const EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const EQ_PRESETS = {
@@ -197,7 +197,12 @@ class Player extends EventTarget {
     if (this._spareFor === n.id) return;
     this._nextUrl(n).then((url) => {
       if (!url || this.queue[this.index + 1]?.id !== n.id || this._xfade) return;
-      this._spareFor = n.id; this.spare.src = url; this.spare.load();
+      this._spareFor = n.id;
+      // crossOrigin must be set BEFORE src, and only for CORS-safe streams —
+      // on googlevideo it would make the preload fail outright.
+      if (this._corsSafe(url, n)) this.spare.crossOrigin = 'anonymous';
+      else this.spare.removeAttribute('crossorigin');
+      this.spare.src = url; this.spare.load();
     }).catch(() => {});
   }
   /** Adopt the preloaded spare deck as the player for queue[index] (gapless / crossfade-in). */
@@ -208,6 +213,9 @@ class Player extends EventTarget {
     this.via = this.current?.src === 'local' ? 'Local file' : this.current?.src === 'yt' ? 'YouTube Music' : 'JioSaavn';
     this.emit('track'); this.emit('state'); this._loadSponsorBlock(); this._media(); this._persist(); this._prepareNext();
     if (this.videoMode) this._loadVideo();
+    // EQ/visualizer on + CORS-safe song: move to the graph deck (see _handoverSpare).
+    // Callers must check backend before play()ing the spare — it may have moved.
+    if (this._graphWanted()) this._handoverSpare();
   }
   _maybeCrossfade() {
     const xf = Number(settings.crossfade) || 0;
@@ -299,9 +307,46 @@ class Player extends EventTarget {
     this._sbFor = t.id;
     fetchSegments(t.videoId).then((segs) => { if (this.current?.id === t.id) this._sb = segs; }).catch(() => {});
   }
+  /** CORS-safe stream = can go through the Web Audio graph (EQ/visualizer).
+      JioSaavn CDN sends CORS *, blob: (downloaded/local) is same-origin.
+      googlevideo (YouTube) sends none — routing it silences it. */
+  _corsSafe(url, t = this.current) {
+    if (!url) return false;
+    if (/^(blob:|data:)/.test(url)) return true;
+    if (/saavncdn\.com/.test(url)) return true;
+    return t?.src === 'js' || t?.src === 'local';
+  }
+  _graphWanted() { return !!(settings.eqOn || settings.normalize || settings.bass || settings.visualizer); }
+
+  /** Gapless/crossfade adopt the plain spare deck, which is outside the graph —
+      visualizer/EQ would die from the second song on. When the graph is wanted
+      and the song is CORS-safe, hand playback back to the main (graph) element
+      at the same position. The URL is already browser-cached, blob: is instant. */
+  _handoverSpare() {
+    if (this.backend !== 'spare') return false;
+    const url = this.spare.src;
+    if (!this._corsSafe(url)) return false;
+    const pos = this.spare.currentTime || 0;
+    const wasPlaying = !this.spare.paused;
+    this.backend = 'audio';
+    this._graph(); this._ctx?.resume?.().catch?.(() => {});
+    this.audio.volume = settings.volume;
+    this.audio.src = url;
+    this.audio.playbackRate = settings.speed;
+    const seek = () => { try { if (pos > 0.25) this.audio.currentTime = pos; } catch { /* not ready */ } };
+    if (this.audio.readyState >= 1) seek();
+    else this.audio.addEventListener('loadedmetadata', seek, { once: true });
+    this.spare.pause();
+    if (wasPlaying) this.audio.play().catch(() => {});
+    this.emit('state');
+    return true;
+  }
+
   getAnalyser() {
+    if (this.backend === 'spare') this._handoverSpare();
     if (this.backend !== 'audio') return null;
     this._graph();
+    this._ctx?.resume?.().catch?.(() => {});
     return this.analyser || null;
   }
 
@@ -357,7 +402,9 @@ class Player extends EventTarget {
     if (settings.gapless && !(Number(settings.crossfade) > 0) && n && this.repeat !== 'one' && this.backend !== 'spare' && this._spareFor === n.id && this.spare.readyState >= 2) {
       this.index++; this.emit('queue');
       this.spare.volume = settings.volume; this.spare.currentTime = 0;
-      this._adoptSpare(); this.spare.play().catch(() => this.load(true));
+      this._adoptSpare();
+      // _adoptSpare may have handed over to the graph deck (EQ/visualizer on).
+      this._el.play().catch(() => this.load(true));
       return;
     }
     this.next(true);
@@ -437,18 +484,27 @@ class Player extends EventTarget {
       this.bassNode = ctx.createBiquadFilter(); this.bassNode.type = 'lowshelf'; this.bassNode.frequency.value = 90;
       this.comp = ctx.createDynamicsCompressor();
       this.analyser = ctx.createAnalyser(); this.analyser.fftSize = 256; this.analyser.smoothingTimeConstant = 0.75;
+      this.analyser.minDecibels = -85; this.analyser.maxDecibels = -25;
       let node = src.connect(this.pre);
       for (const b of this.bands) node = node.connect(b);
       node = node.connect(this.bassNode);
-      this.compIn = node; node.connect(this.analyser); // visualizer tap (not to destination)
+      // Analyser sits IN the main chain, before the compIn junction. applyEq()
+      // disconnects compIn to rewire normalize on/off — when the analyser was a
+      // side-tap off compIn, that disconnect cut it too and the visualizer got
+      // silence forever (flat line). In-chain, it always hears the song.
+      this.compIn = ctx.createGain();
+      node.connect(this.analyser); this.analyser.connect(this.compIn);
       this._ctx = ctx;
+      ctx.resume?.().catch?.(() => {});
       this.applyEq();
     } catch { this._ctx = null; }
   }
 
   /** EQ / bass / volume levelling (JioSaavn audio). */
   applyEq() {
-    if (!this._ctx) { if (settings.eqOn || settings.normalize || settings.bass || settings.visualizer) { this._graph(); } return; }
+    if (this.backend === 'spare' && this._graphWanted()) this._handoverSpare();
+    if (!this._ctx) { if (this._graphWanted()) { this._graph(); } return; }
+    this._ctx.resume?.().catch?.(() => {}); // toggle click is a user gesture — un-suspend
     const on = settings.eqOn;
     // Auto headroom: lower the preamp by the biggest boost so boosted bands don't clip (as the app's preamp does).
     const maxBoost = on ? Math.max(0, ...settings.eq, settings.bass) : Math.max(0, settings.bass);
