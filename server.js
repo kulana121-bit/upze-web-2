@@ -160,8 +160,8 @@ const SECURITY = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
   'Content-Security-Policy': [
     "default-src 'self'",
-    "script-src 'self' https://www.youtube.com https://s.ytimg.com",
-    "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
+    "script-src 'self'",
+    "frame-src 'none'",
     "img-src 'self' data: blob: https://*.ytimg.com https://*.googleusercontent.com https://*.ggpht.com https://*.saavncdn.com https://www.jiosaavn.com",
     "media-src 'self' blob: https://*.saavncdn.com https://www.jiosaavn.com",
     "connect-src 'self' https://lrclib.net",
