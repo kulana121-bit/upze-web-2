@@ -30,6 +30,8 @@ export const DEFAULTS = {
   speed: 1,
   volume: 0.9,
   showVideo: false,
+  videoSongMode: 'AUDIO', // AUDIO | VIDEO (Song|Video switch, like the app)
+  videoQuality: 'auto',   // auto | 360 | 480 | 720 | 1080
 };
 
 export const settings = { ...DEFAULTS, ...read('settings', {}) };
