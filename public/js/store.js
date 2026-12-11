@@ -38,7 +38,7 @@ export function setSetting(key, value) { settings[key] = value; write('settings'
 // ---- tracks: stored lean, so lists stay small ---------------------------------------------------------------------------
 export const lean = (t) => t && ({
   id: t.id, kind: t.kind === 'video' ? 'video' : 'song', src: t.src, videoId: t.videoId, title: t.title, artist: t.artist,
-  artists: (t.artists || []).slice(0, 4), album: t.album || '', albumId: t.albumId || null, duration: t.duration || 0, art: t.art || '', explicit: !!t.explicit,
+  artists: (t.artists || []).slice(0, 4), album: t.album || '', albumId: t.albumId || null, duration: t.duration || 0, art: t.art || '', explicit: !!t.explicit, urls: t.urls || undefined,
 });
 
 // ---- likes ----------------------------------------------------------------------------------------------------------------
