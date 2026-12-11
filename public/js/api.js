@@ -193,6 +193,23 @@ export async function stream(id) {
   const pick = [...sorted].reverse().find((u) => u.q <= want) || sorted[0];
   return { url: pick.url, kbps: pick.q, codec: 'AAC', track };
 }
+export async function ytStream(videoId) {
+  // Direct audio stream (Invidious) so YouTube songs play in a plain <audio> element —
+  // that is what keeps playing with the screen off / tab in background, unlike the
+  // official embedded iframe player. Retried: the instance is intermittently slow.
+  let err;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const d = await invidious('/api/v1/videos/' + videoId);
+      const audio = (d.adaptiveFormats || []).filter((f) => String(f.type).startsWith('audio') && f.url)
+        .sort((a, b) => (+b.bitrate || 0) - (+a.bitrate || 0));
+      const pick = audio.find((f) => String(f.itag) === '140') || audio[0];
+      if (pick) return { url: pick.url, kbps: Math.round((+pick.bitrate || 0) / 1000) };
+      throw new Error('No audio format');
+    } catch (e) { err = e; }
+  }
+  throw err || new Error('YouTube stream unavailable');
+}
 export async function match(t, to) {
   const q = (t.title + ' ' + (t.artist || '').split(',')[0]).trim();
   if (to === 'yt') { const r = await ytSearch(q); return { track: r.songs[0] || null }; }
