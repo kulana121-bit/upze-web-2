@@ -18,8 +18,21 @@ export function mountNowPlaying() {
   <div class="np-top"><button class="iconbtn" data-np-close aria-label="Close">${icon('expand_more')}</button>
     <div class="from"><span>Playing from</span><b class="ell" id="np-from">Your queue</b></div>
     <button class="iconbtn" data-np-more aria-label="More">${icon('more_vert')}</button></div>
+  <div class="sv-switch" id="sv-switch" role="tablist" aria-label="Song or video">
+    <span class="sv-thumb" id="sv-thumb"></span>
+    <button data-sv="AUDIO" role="tab">${icon('music_note')}Song</button>
+    <button data-sv="VIDEO" role="tab">${icon('videocam')}Video</button>
+  </div>
   <div class="np-body">
     <div class="np-stage">
+      <div class="np-video-stage hidden" id="np-vstage">
+        <div class="np-vambient" id="np-vambient"></div>
+        <div class="np-vscreen" id="np-vscreen">
+          <img id="np-vposter" alt="">
+          <video id="np-video-el" muted playsinline preload="auto"></video>
+          <button class="np-vpill" id="np-vpill" aria-label="Video quality">${icon('videocam')}<span>Auto</span></button>
+        </div>
+      </div>
       <div class="np-art" id="np-art"><img id="np-img" alt=""><div class="refl" id="np-refl"></div><div id="ytbox"><div id="ytplayer"></div></div></div>
       <div class="deck">
         <div class="deck-t"><div class="meta"><h2 id="np-title"></h2><div class="by" id="np-by"></div></div>
@@ -37,7 +50,6 @@ export function mountNowPlaying() {
           <button class="gchip" data-pane="lyrics">${icon('lyrics')}Lyrics</button>
           <button class="gchip" data-pane="queue">${icon('queue_music')}Up next</button>
           <button class="gchip np-only-m" data-pane="related">${icon('auto_awesome')}Related</button>
-          <button class="gchip" data-video id="np-video">${icon('videocam')}Video</button>
           <button class="gchip" data-sleep id="np-sleep">${icon('bedtime')}<span>Sleep</span></button>
         </div>
       </div>
@@ -62,7 +74,8 @@ export function mountNowPlaying() {
     if (b.matches('[data-next]')) return player.next();
     if (b.matches('[data-shuffle]')) return player.toggleShuffle();
     if (b.matches('[data-repeat]')) return player.cycleRepeat();
-    if (b.matches('[data-video]')) { S.setSetting('showVideo', !S.settings.showVideo); return paint(); }
+    if (b.dataset.sv) { player.setVideoMode(b.dataset.sv === 'VIDEO'); return paintVideo(); }
+    if (b.matches('#np-vpill')) return qualityMenu(b);
     if (b.matches('[data-sleep]')) return sleepMenu(b);
     if (b.dataset.pane) {
       const same = pane === b.dataset.pane && !$('#np-pane').classList.contains('closed-m');
@@ -101,6 +114,8 @@ export function mountNowPlaying() {
   $('#pane-body').addEventListener('wheel', () => { lastUserScroll = Date.now(); }, { passive: true });
   $('#pane-body').addEventListener('touchmove', () => { lastUserScroll = Date.now(); }, { passive: true });
 
+  player.attachVideo($('#np-video-el'));
+  player.addEventListener('video', paintVideo);
   bindSeek($('#np-seek'));
   player.addEventListener('track', () => { paint(); if (isOpen()) renderPane(); });
   player.addEventListener('state', paintState);
@@ -136,12 +151,28 @@ function paint() {
   $('#np-title').textContent = t.title;
   $('#np-by').innerHTML = (t.artists?.length ? t.artists : [{ name: t.artist }]).map((a) => (a.id ? `<a href="javascript:void 0" data-artist="${esc(a.id)}">${esc(a.name)}</a>` : esc(a.name))).join(', ') + (t.album ? ` · ${esc(t.album)}` : '');
   $('#np-from').textContent = player.context?.title || (t.album || 'Your queue');
-  const ytNow = player.backend === 'yt';
-  $('#np-video').classList.toggle('hidden', !ytNow);
-  $('#np-video').classList.toggle('on', ytNow && S.settings.showVideo);
-  $('#np').classList.toggle('video-on', ytNow && S.settings.showVideo);
+  paintVideo();
   paintLike(); paintState(); paintTime(player.position);
   artColors(t.art).then(applyTheme);
+}
+function paintVideo() {
+  const on = player.videoMode;
+  const sw = $('#sv-switch'); if (!sw) return;
+  sw.classList.toggle('video', on);
+  sw.querySelectorAll('[data-sv]').forEach((b) => b.classList.toggle('on', (b.dataset.sv === 'VIDEO') === on));
+  $('#np-vstage').classList.toggle('hidden', !on);
+  $('#np-art').classList.toggle('hidden', on);
+  const t = player.current;
+  if (t) { $('#np-vposter').src = t.art || ''; $('#np-vambient').style.backgroundImage = `url('${t.art}')`; }
+  const q = S.settings.videoQuality;
+  const label = q === 'auto' ? (player.videoHeight ? `Auto · ${player.videoHeight}p` : 'Auto') : `${q}p`;
+  $('#np-vpill span').textContent = label;
+}
+function qualityMenu(anchor) {
+  const heights = [...new Set(player.videoRenditions.map((r) => r.height))].sort((a, b) => b - a);
+  const items = [{ icon: 'auto_awesome', label: 'Auto' + (S.settings.videoQuality === 'auto' ? ' ✓' : ''), run: () => player.setVideoQuality('auto') },
+    ...heights.map((h) => ({ icon: 'videocam', label: h + 'p' + (String(S.settings.videoQuality) === String(h) ? ' ✓' : ''), run: () => player.setVideoQuality(String(h)) }))];
+  menu(anchor, items);
 }
 function paintLike() {
   const t = player.current; const on = t && S.isLiked(t.id);
@@ -157,9 +188,6 @@ function paintState() {
   const sl = $('#np-sleep');
   sl.classList.toggle('on', !!player.sleep);
   sl.querySelector('span').textContent = player.sleep ? (player.sleep.end ? 'End of song' : `${Math.ceil((player.sleep.until - Date.now()) / 60000)} min`) : 'Sleep';
-  const ytNow = player.backend === 'yt';
-  $('#np-video').classList.toggle('hidden', !ytNow);
-  $('#np').classList.toggle('video-on', ytNow && S.settings.showVideo);
   $('#np-src').textContent = player.error ? player.error : player.via || '';
 }
 function paintTime(pos) {
