@@ -1,5 +1,5 @@
 // Caches the app shell so UpZe opens instantly (and installs as an app). Music and API data are never cached here.
-const CACHE = 'upze-web2-v1';
+const CACHE = 'upze-web2-v2';
 const SHELL = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-64.png',
   'js/app.js', 'js/api.js', 'js/icons.js', 'js/nowplaying.js', 'js/player.js', 'js/store.js', 'js/ui.js', 'js/views.js',
   'fonts/inter_regular.ttf', 'fonts/inter_medium.ttf', 'fonts/inter_semibold.ttf', 'fonts/inter_bold.ttf'];
