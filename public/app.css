@@ -179,6 +179,8 @@ img { display: block; }
 .sbox input:focus { border-color: var(--accent); background: var(--s2); }
 .sbox > .ic { position: absolute; left: 16px; top: 14px; color: var(--text2); }
 .sbox .clear { position: absolute; right: 4px; top: 4px; }
+.sbox [data-voice] { position: absolute; right: 48px; top: 4px; }
+.sbox input { padding-right: 96px; }
 .sugg { position: absolute; left: 0; right: 0; top: 58px; background: var(--s2); border-radius: var(--r20); padding: 6px; box-shadow: 0 24px 60px -20px rgba(0,0,0,.7); z-index: 10; }
 .sugg button { display: flex; width: 100%; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--r12); text-align: left; }
 .sugg button:hover, .sugg button.sel { background: var(--s3); }
