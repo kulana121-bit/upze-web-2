@@ -13,7 +13,8 @@ export const fmt = (sec) => {
 };
 export const go = (hash) => { if (location.hash !== hash) location.hash = hash; };
 const PLACEHOLDER = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#26262C"/></svg>');
-export const img = (u) => esc(u || PLACEHOLDER);
+export const img = (u) => esc((u || PLACEHOLDER).replace('500x500', '150x150').replace('hqdefault', 'mqdefault'));
+export const imgBig = (u) => esc(u || PLACEHOLDER);
 
 // ---- registries: rows/cards refer to the arrays they came from, so clicks need no lookups ----------------------------------
 let lists = {}; let n = 0;
