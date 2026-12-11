@@ -6,6 +6,15 @@ import { settings } from './store.js';
 
 const SAAVN = ['https://saavn.sumit.co/api', 'https://jiosaavn-api-privatecvc2.vercel.app'];
 const YT = ['https://yt.chocolatemoo53.com'];
+const _cache = new Map();
+async function cached(key, ttl, fn) {
+  const hit = _cache.get(key);
+  if (hit && Date.now() - hit.at < ttl) return hit.v;
+  const v = await fn();
+  _cache.set(key, { at: Date.now(), v });
+  if (_cache.size > 80) _cache.delete(_cache.keys().next().value);
+  return v;
+}
 const dec = (s) => String(s ?? '').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'")
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
 async function getJson(url) {
@@ -75,7 +84,8 @@ async function ytSearch(q) {
     .map(ytTrack).filter(Boolean).slice(0, 20);
   return { songs, albums: [], playlists: [], artists: [], videos: [], top: songs[0] || null };
 }
-export async function search(q, src) {
+export async function search(q, src) { return cached('s:' + src + ':' + q.toLowerCase(), 5 * 60e3, () => searchRaw(q, src)); }
+async function searchRaw(q, src) {
   const [a, b] = await Promise.allSettled([
     src === 'js' ? null : ytSearch(q),
     src === 'yt' ? null : jsSearch(q),
@@ -113,11 +123,12 @@ async function ytShelves() {
   return out.filter((r) => r.status === 'fulfilled' && r.value.items.length).map((r) => r.value);
 }
 export async function home(src) {
-  return { shelves: src === 'js' ? await jsShelves() : await ytShelves() };
+  return cached('h:' + src, 10 * 60e3, async () => ({ shelves: src === 'js' ? await jsShelves() : await ytShelves() }));
 }
 const MOODS = ['Romance', 'Party', 'Workout', 'Chill', 'Sad', 'Devotional', 'Punjabi', '90s', 'Lo-fi', 'Focus']
   .map((t) => ({ id: 'yt:mood:' + encodeURIComponent(t), kind: 'mood', title: t, art: '' }));
-export async function explore() {
+export async function explore() { return cached('explore', 10 * 60e3, exploreRaw); }
+async function exploreRaw() {
   const [ex, ch, jh] = await Promise.allSettled([ytShelves(), ytSearch('top hindi songs 2026'), jsShelves()]);
   return {
     explore: { shelves: ex.status === 'fulfilled' ? ex.value : [], moods: MOODS },
@@ -174,11 +185,20 @@ export async function related(id) {
     return { tracks: r.songs.filter((t) => t.videoId !== vid), seed: null };
   }
   if (id.startsWith('js:')) {
-    const d = await saavn('/songs/' + encodeURIComponent(id.slice(3)) + '/suggestions?limit=15').catch(() => null);
-    const list = Array.isArray(d) ? d : d?.results || [];
-    if (list.length) return { tracks: list.map(jsTrack).filter(Boolean) };
-    const r = await jsSearch('top hindi songs');
-    return { tracks: r.songs };
+    // The mirror's /suggestions endpoint is broken, so build radio from the song itself:
+    // same artist first, then the album, then a similar-title search.
+    const d = await saavn('/songs?ids=' + encodeURIComponent(id.slice(3))).catch(() => null);
+    const seed = jsTrack(Array.isArray(d) ? d[0] : null);
+    const out = []; const seen = new Set([id]);
+    const push = (list) => { for (const t of list || []) if (t && !seen.has(t.id)) { seen.add(t.id); out.push(t); } };
+    if (seed?.artists?.[0]?.id) {
+      const aid = seed.artists[0].id.slice(6);
+      const s = await saavn('/artists/' + encodeURIComponent(aid) + '/songs?page=0&sortBy=popularity&sortOrder=desc').catch(() => null);
+      push((s?.songs || []).map(jsTrack));
+    }
+    if (out.length < 10 && seed?.artist) push((await jsSearch(seed.artist.split(',')[0] + ' hits').catch(() => ({ songs: [] }))).songs);
+    if (out.length < 10) push((await jsSearch('top hindi songs').catch(() => ({ songs: [] }))).songs);
+    return { tracks: out.slice(0, 20) };
   }
   throw new Error('bad id');
 }
@@ -193,7 +213,8 @@ export async function stream(id) {
   const pick = [...sorted].reverse().find((u) => u.q <= want) || sorted[0];
   return { url: pick.url, kbps: pick.q, codec: 'AAC', track };
 }
-export async function ytStream(videoId) {
+export async function ytStream(videoId) { return cached('ytst:' + videoId, 30 * 60e3, () => ytStreamRaw(videoId)); }
+async function ytStreamRaw(videoId) {
   // Direct audio stream (Invidious) so YouTube songs play in a plain <audio> element —
   // that is what keeps playing with the screen off / tab in background, unlike the
   // official embedded iframe player. Retried: the instance is intermittently slow.
