@@ -1,15 +1,15 @@
 // UpZe Web: shell, router, mini player / Orb dock, click delegation and keyboard shortcuts.
-import * as S from './store.js';
-import { icon } from './icons.js';
-import { player } from './player.js';
-import * as V from './views.js';
-import * as NP from './nowplaying.js';
+import * as S from './store.js?v=15';
+import { icon } from './icons.js?v=15';
+import { player } from './player.js?v=15';
+import * as V from './views.js?v=15';
+import * as NP from './nowplaying.js?v=15';
 import {
   $, esc, img, fmt, listOf, openItem, trackMenu, toast, prompt, confirmDialog, pickPlaylist, go, closeMenus,
   applyTheme, artColors, resetRegistry, startRadio, downloadAllFlow,
-} from './ui.js';
-import { localFilesToTracks } from './extras.js';
-import * as DL from './downloads.js';
+} from './ui.js?v=15';
+import { localFilesToTracks } from './extras.js?v=15';
+import * as DL from './downloads.js?v=15';
 
 const TABS = [
   ['home', 'Home', '#/home'], ['explore', 'Explore', '#/explore'], ['search', 'Search', '#/search'],
@@ -133,7 +133,7 @@ async function onClick(e) {
     e.stopPropagation(); const [l, i] = x.dataset.play.split(':'); const list = listOf(l); const it = list[+i];
     if (it?.kind === 'local') return playLocal(it);
     if (it && (it.kind === 'song' || it.kind === 'video')) return openItem(it, list);
-    if (it) { try { const { page } = await import('./api.js'); const p = await page(it.id); player.playList(p.tracks || [], 0, { context: { title: p.title } }); } catch (err) { toast(err.message); } }
+    if (it) { try { const { page } = await import('./api.js?v=15'); const p = await page(it.id); player.playList(p.tracks || [], 0, { context: { title: p.title } }); } catch (err) { toast(err.message); } }
     return;
   }
   if ((x = t('.trk[data-list], .jcard[data-list]')) && !t('#np')) { const list = listOf(x.dataset.list); return player.playList(list, +x.dataset.i, { context: { title: ctxTitle() } }); }
@@ -278,8 +278,8 @@ function start() {
     navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
     let swReloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (swReloaded || sessionStorage.getItem('upze2-sw')) return;
-      swReloaded = true; sessionStorage.setItem('upze2-sw', '1'); location.reload();
+      if (swReloaded || sessionStorage.getItem('upze2-sw-v15')) return;
+      swReloaded = true; sessionStorage.setItem('upze2-sw-v15', '1'); location.reload();
     });
   }
 }
