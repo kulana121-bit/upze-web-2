@@ -153,7 +153,7 @@ export async function downloadFlow(t) {
     const onProgress = (f) => { const pc = Math.round((typeof f === 'number' ? f : f?.ratio ?? f?.fraction ?? 0) * 100); if (pc >= last + 25 && pc < 100) { last = pc; toast(`Downloading ${t.title}… ${pc}%`); } };
     if (t.src === 'js') {
       let track = t;
-      if (!t.urls?.length) { const { stream } = await import('./api.js'); const st = await stream(t.id); track = { ...t, urls: [{ q: st.kbps || 320, url: st.url }] }; }
+      if (!t.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js'); const st = await stream(t.id); track = { ...t, urls: [{ q: st.kbps || 320, url: st.url }] }; }
       await DL.downloadTrack(track, { onProgress });
     } else if (t.src === 'local') { toast('Local file is already on this device'); return false; }
     else {
@@ -161,7 +161,7 @@ export async function downloadFlow(t) {
       const alt = await match(t, 'js').then((r) => r.track).catch(() => null);
       if (!alt) { toast("Couldn't download: no JioSaavn match for this YouTube song"); return false; }
       let track = alt;
-      if (!alt.urls?.length) { const { stream } = await import('./api.js'); const st = await stream(alt.id); track = { ...alt, urls: [{ q: st.kbps || 320, url: st.url }] }; }
+      if (!alt.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js'); const st = await stream(alt.id); track = { ...alt, urls: [{ q: st.kbps || 320, url: st.url }] }; }
       await DL.downloadTrack({ ...track, id: t.id, title: t.title, artist: t.artist, artists: t.artists, art: t.art, videoId: t.videoId, src: t.src, kind: t.kind }, { onProgress });
     }
     toast(`Downloaded ${t.title}`);
