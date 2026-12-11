@@ -1,7 +1,8 @@
 // The playback engine: one queue, two backends.
 //  - JioSaavn songs: an <audio> element on the signed saavncdn.com URL, through a Web Audio graph for EQ / bass /
 //    volume levelling (saavncdn allows CORS, so the graph hears the audio).
-//  - YouTube Music songs: YouTube's official IFrame player (hidden, or shown with "Video").
+//  - YouTube Music songs: direct audio stream in a plain <audio> element (background play).
+//    The official embedded iframe player is NOT used anywhere — it stops in background.
 // Like the app's router (Routing.kt), a song that can't play on its source fails over to a match on the other one.
 import * as api from './api.js';
 import { settings, setSetting, addHistory, saveSession, loadSession, lean } from './store.js';
@@ -22,20 +23,6 @@ export const EQ_PRESETS = {
   Late_night: [2, 2, 1, 0, -1, -1, 0, 0, -2, -3],
 };
 
-let ytReady = null;
-function loadYt() {
-  if (ytReady) return ytReady;
-  ytReady = new Promise((resolve, reject) => {
-    if (window.YT?.Player) return resolve(window.YT);
-    window.onYouTubeIframeAPIReady = () => resolve(window.YT);
-    const s = document.createElement('script');
-    s.src = 'https://www.youtube.com/iframe_api';
-    s.onerror = () => { ytReady = null; reject(new Error("Couldn't load YouTube's player")); };
-    document.head.appendChild(s);
-  });
-  return ytReady;
-}
-
 class Player extends EventTarget {
   constructor() {
     super();
@@ -52,10 +39,9 @@ class Player extends EventTarget {
     this.ytAudio.preload = 'auto';
     document.body?.append(this.audio, this.ytAudio);
     this.audio.style.display = this.ytAudio.style.display = 'none';
-    this.yt = null; this.ytTimer = null;
     this.videoMode = settings.videoSongMode === 'VIDEO';
     this.videoEl = null; this.videoRenditions = []; this.videoHeight = 0; this._videoFor = null;
-    this.backend = null; // 'audio' | 'ytaudio' | 'yt' (iframe fallback)
+    this.backend = null; // 'audio' | 'ytaudio'
     this._wireAudio();
     this._restore();
     setInterval(() => this._persist(), 5000);
@@ -77,16 +63,14 @@ class Player extends EventTarget {
   // ---- time ------------------------------------------------------------------------------------------------------------
   get position() {
     if (!this.backend) return this._resumeAt || 0;
-    if (this.backend === 'yt') return this.yt?.getCurrentTime?.() || 0;
     if (this.backend === 'ytaudio') return this.ytAudio.currentTime || 0;
     return this.audio.currentTime || 0;
   }
   get duration() {
-    const d = this.backend === 'yt' ? this.yt?.getDuration?.() : this.backend === 'ytaudio' ? this.ytAudio.duration : this.audio.duration;
+    const d = this.backend === 'ytaudio' ? this.ytAudio.duration : this.audio.duration;
     return Number.isFinite(d) && d > 0 ? d : this.current?.duration || 0;
   }
   get buffered() {
-    if (this.backend === 'yt') return (this.yt?.getVideoLoadedFraction?.() || 0) * this.duration;
     const el = this.backend === 'ytaudio' ? this.ytAudio : this.audio;
     const b = el.buffered; return b.length ? b.end(b.length - 1) : 0;
   }
@@ -209,7 +193,7 @@ class Player extends EventTarget {
       s = { url: pick.url, kbps: pick.q };
     } else s = await api.stream(id);
     if (seq !== this._seq) return;
-    this._stopYt(); this.ytAudio.pause();
+    this.ytAudio.pause();
     this.backend = 'audio';
     this._graph();
     this._ctx?.resume?.();
@@ -227,7 +211,7 @@ class Player extends EventTarget {
     try {
       const s = await api.ytStream(videoId);
       if (seq !== this._seq) return;
-      this._stopYt(); this.audio.pause();
+      this.audio.pause();
       this.backend = 'ytaudio';
       this.via = this.via || 'YouTube Music';
       this.ytAudio.src = s.url;
@@ -239,77 +223,28 @@ class Player extends EventTarget {
       return;
     } catch (e) {
       if (seq !== this._seq) return;
-      // Stream unavailable: JioSaavn match next (still background-safe audio),
-      // official embedded player only as the last resort (no background play).
+      // Stream unavailable: JioSaavn match next (still background-safe audio).
       const t = this.current;
       if (t && autoplay) {
         const alt = await api.match(t, 'js').then((r) => r.track).catch(() => null);
         if (alt && seq === this._seq) {
-          try { this.via = 'JioSaavn match'; await this._playSaavn(alt, autoplay, startAt, seq); return; } catch { /* iframe below */ }
+          try { this.via = 'JioSaavn match'; await this._playSaavn(alt, autoplay, startAt, seq); return; } catch { /* give up below */ }
         }
       }
     }
-    const YT = await loadYt();
-    if (seq !== this._seq) return;
-    this.audio.pause(); this.audio.removeAttribute('src'); this.audio.load(); this.ytAudio.pause();
-    this.backend = 'yt';
-    this.via = this.via || 'YouTube Music';
-    if (!this.yt) {
-      await new Promise((resolve) => {
-        this.yt = new YT.Player('ytplayer', {
-          width: '100%', height: '100%', videoId,
-          host: 'https://www.youtube-nocookie.com',
-          playerVars: { autoplay: autoplay ? 1 : 0, controls: 1, playsinline: 1, rel: 0, modestbranding: 1, start: Math.floor(startAt), origin: location.origin },
-          events: {
-            onReady: () => { this.yt.setVolume(Math.round(settings.volume * 100)); this.yt.setPlaybackRate(settings.speed); resolve(); },
-            onStateChange: (e) => this._ytState(e.data),
-            onError: (e) => this._ytError(e.data),
-          },
-        });
-      });
-    } else if (autoplay) this.yt.loadVideoById({ videoId, startSeconds: startAt });
-    else this.yt.cueVideoById({ videoId, startSeconds: startAt });
-    clearInterval(this.ytTimer);
-    this.ytTimer = setInterval(() => { if (this.backend === 'yt') this._tick(); }, 250);
-    if (!autoplay) { this.buffering = false; this.emit('state'); }
+    throw new Error("Couldn't play this song");
   }
-
-  _ytState(s) {
-    if (this.backend !== 'yt') return;
-    // -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
-    if (s === 1) { this.playing = true; this.buffering = false; this.yt.setPlaybackRate(settings.speed); }
-    else if (s === 2 || s === 5) { this.playing = false; this.buffering = false; }
-    else if (s === 3) this.buffering = true;
-    else if (s === 0) { this.playing = false; this._ended(); }
-    this.emit('state');
-  }
-
-  async _ytError(code) {
-    if (this.backend !== 'yt') return;
-    const t = this.current; const seq = this._seq;
-    // 100 removed, 101/150 the owner disallows embedding, 2/5 bad request / HTML5 error: try JioSaavn.
-    const alt = t ? await api.match(t, 'js').then((r) => r.track).catch(() => null) : null;
-    if (alt && seq === this._seq) {
-      try { this.via = 'JioSaavn (YouTube blocked it)'; await this._playSaavn(alt, true, 0, seq); this._media(); return; } catch { /* fall through */ }
-    }
-    if (seq !== this._seq) return;
-    this.error = code === 101 || code === 150 ? "YouTube doesn't allow this song outside its app" : "Couldn't play this song";
-    this.playing = false; this.buffering = false; this.emit('state'); this.emit('error', this.error);
-    setTimeout(() => { if (seq === this._seq && this.index < this.queue.length - 1) this.next(); }, 2500);
-  }
-
-  _stopYt() { if (this.yt?.stopVideo) { try { this.yt.stopVideo(); } catch { /* not ready */ } } clearInterval(this.ytTimer); }
 
   play() {
     if (!this.current) return;
     if (!this.backend) return this.load(true, this._resumeAt || 0);
-    if (this.backend === 'yt') this.yt?.playVideo(); else if (this.backend === 'ytaudio') this.ytAudio.play().catch(() => {}); else { this._ctx?.resume(); this.audio.play().catch(() => {}); }
+    if (this.backend === 'ytaudio') this.ytAudio.play().catch(() => {}); else { this._ctx?.resume(); this.audio.play().catch(() => {}); }
   }
-  pause() { if (this.backend === 'yt') this.yt?.pauseVideo(); else if (this.backend === 'ytaudio') this.ytAudio.pause(); else this.audio.pause(); }
+  pause() { if (this.backend === 'ytaudio') this.ytAudio.pause(); else this.audio.pause(); }
   toggle() { this.playing ? this.pause() : this.play(); }
   seek(sec) {
     sec = Math.max(0, Math.min(sec, this.duration || sec));
-    if (this.backend === 'yt') this.yt?.seekTo(sec, true); else if (this.backend === 'ytaudio') this.ytAudio.currentTime = sec; else if (this.backend === 'audio') this.audio.currentTime = sec;
+    if (this.backend === 'ytaudio') this.ytAudio.currentTime = sec; else if (this.backend === 'audio') this.audio.currentTime = sec;
     else this._resumeAt = sec;
     this._tick();
   }
@@ -347,10 +282,10 @@ class Player extends EventTarget {
   // ---- settings applied live ---------------------------------------------------------------------------------------------
   setVolume(v) {
     v = Math.max(0, Math.min(1, v)); setSetting('volume', v);
-    this.audio.volume = v; this.ytAudio.volume = v; this.yt?.setVolume?.(Math.round(v * 100));
+    this.audio.volume = v; this.ytAudio.volume = v;
     this.emit('state');
   }
-  setSpeed(r) { setSetting('speed', r); this.audio.playbackRate = r; this.ytAudio.playbackRate = r; this.yt?.setPlaybackRate?.(r); this.emit('state'); }
+  setSpeed(r) { setSetting('speed', r); this.audio.playbackRate = r; this.ytAudio.playbackRate = r; this.emit('state'); }
 
   // ---- sleep timer -----------------------------------------------------------------------------------------------------
   setSleep(minutes) {
@@ -360,7 +295,7 @@ class Player extends EventTarget {
     this.sleep = { until, timer: setInterval(() => {
       const left = until - Date.now();
       if (left <= 10000 && left > 0) { // fade out over the last 10 s
-        const f = left / 10000; this.audio.volume = settings.volume * f; this.ytAudio.volume = settings.volume * f; this.yt?.setVolume?.(Math.round(settings.volume * 100 * f));
+        const f = left / 10000; this.audio.volume = settings.volume * f; this.ytAudio.volume = settings.volume * f;
       }
       if (left <= 0) { this.pause(); this.cancelSleep(); this.setVolume(settings.volume); this.emit('toast', 'Sleep timer: paused'); }
       this.emit('state');
