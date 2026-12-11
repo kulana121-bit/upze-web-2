@@ -18,13 +18,13 @@ export function mountNowPlaying() {
   <div class="np-top"><button class="iconbtn" data-np-close aria-label="Close">${icon('expand_more')}</button>
     <div class="from"><span>Playing from</span><b class="ell" id="np-from">Your queue</b></div>
     <button class="iconbtn" data-np-more aria-label="More">${icon('more_vert')}</button></div>
-  <div class="sv-switch" id="sv-switch" role="tablist" aria-label="Song or video">
-    <span class="sv-thumb" id="sv-thumb"></span>
-    <button data-sv="AUDIO" role="tab">${icon('music_note')}Song</button>
-    <button data-sv="VIDEO" role="tab">${icon('videocam')}Video</button>
-  </div>
   <div class="np-body">
     <div class="np-stage">
+      <div class="sv-switch hidden" id="sv-switch" role="tablist" aria-label="Song or video">
+        <span class="sv-thumb" id="sv-thumb"></span>
+        <button data-sv="AUDIO" role="tab">${icon('music_note')}Song</button>
+        <button data-sv="VIDEO" role="tab">${icon('videocam')}Video</button>
+      </div>
       <div class="np-video-stage hidden" id="np-vstage">
         <div class="np-vambient" id="np-vambient"></div>
         <div class="np-vscreen" id="np-vscreen">
@@ -156,8 +156,11 @@ function paint() {
   artColors(t.art).then(applyTheme);
 }
 function paintVideo() {
-  const on = player.videoMode;
+  const t0 = player.current;
+  const isVideoSong = !!(t0 && (t0.src === 'yt' || t0.kind === 'video' || t0.videoId));
+  const on = player.videoMode && isVideoSong;
   const sw = $('#sv-switch'); if (!sw) return;
+  sw.classList.toggle('hidden', !isVideoSong); // audio song: normal player, no switch
   sw.classList.toggle('video', on);
   sw.querySelectorAll('[data-sv]').forEach((b) => b.classList.toggle('on', (b.dataset.sv === 'VIDEO') === on));
   $('#np-vstage').classList.toggle('hidden', !on);
