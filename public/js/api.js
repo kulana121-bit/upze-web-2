@@ -5,7 +5,7 @@
 // (The original server.js + lib/ are still in the repo for local use.)
 import { settings } from './store.js';
 
-const SAAVN = ['https://saavn.sumit.co/api', 'https://jiosaavn-api-privatecvc2.vercel.app'];
+const SAAVN = ['https://saavnx.vercel.app/api', 'https://saavn.sumit.co/api', 'https://jiosaavn-api-privatecvc2.vercel.app'];
 const YT = 'https://yt.chocolatemoo53.com';
 const PIPED = ['https://pipedapi.ducks.party', 'https://api.piped.private.coffee'];
 const _cache = new Map();
@@ -64,24 +64,32 @@ const SPAM = /mashup|jukebox|non ?stop|back to back|new song 20\d\d|full album|a
 const bestImg = (image) => {
   if (!Array.isArray(image)) return image || '';
   const sorted = [...image].sort((a, b) => parseInt(b.quality) - parseInt(a.quality));
-  return sorted[0]?.url || '';
+  return sorted[0]?.url || sorted[0]?.link || '';
 };
 function jsTrack(s) {
   if (!s?.id) return null;
-  const primary = s.artists?.primary || [];
+  // Mirrors differ: saavnx/sumit use artists.primary + image/downloadUrl[].url;
+  // privatecvc2 uses primaryArtists string + [].link. Handle both.
+  let primary = s.artists?.primary || [];
+  if (!primary.length && (s.primaryArtists || s.singers)) {
+    const names = String(s.primaryArtists || s.singers).split(',').map((x) => x.trim()).filter(Boolean);
+    const ids = String(s.primaryArtistsId || '').split(',').map((x) => x.trim());
+    primary = names.map((name, i) => ({ id: ids[i] || null, name }));
+  }
+  const urls = (s.downloadUrl || []).map((u) => ({ q: parseInt(u.quality) || 0, url: u.url || u.link })).filter((u) => u.url);
   return {
-    id: 'js:' + s.id, kind: 'song', src: 'js', title: dec(s.name),
+    id: 'js:' + s.id, kind: 'song', src: 'js', title: dec(s.name || s.title),
     artist: primary.map((a) => dec(a.name)).join(', '),
-    artists: primary.map((a) => ({ id: 'js:ar:' + a.id, name: dec(a.name) })),
-    album: dec(s.album?.name || ''), albumId: s.album?.id ? 'js:al:' + s.album.id : null,
+    artists: primary.map((a) => ({ id: a.id ? 'js:ar:' + a.id : null, name: dec(a.name) })),
+    album: dec(typeof s.album === 'string' ? s.album : s.album?.name || ''), albumId: s.album?.id ? 'js:al:' + s.album.id : null,
     duration: +s.duration || 0, art: bestImg(s.image), explicit: !!s.explicitContent,
-    year: s.year || '', hq: (s.downloadUrl || []).some((u) => String(u.quality).includes('320')),
-    urls: (s.downloadUrl || []).map((u) => ({ q: parseInt(u.quality) || 0, url: u.url })),
+    year: s.year || '', hq: urls.some((u) => u.q >= 320),
+    urls,
   };
 }
 const jsColl = (kind, prefix) => (o) => o?.id ? {
   id: prefix + o.id, kind, title: dec(o.name || o.title),
-  subtitle: dec(o.description || o.subtitle || (o.artists?.primary || []).map((a) => a.name).join(', ') || ''),
+  subtitle: dec(o.description || o.subtitle || o.primaryArtists || (o.artists?.primary || []).map((a) => a.name).join(', ') || ''),
   art: bestImg(o.image),
 } : null;
 function ytTrack(v) {
