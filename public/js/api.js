@@ -32,6 +32,10 @@ async function invidious(path) {
   for (const b of YT) { try { return await getJson(b + path); } catch (e) { err = e; } }
   throw err || new Error('YouTube unavailable');
 }
+const normKey = (t) => (t.title + '|' + (t.artist || '')).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 60);
+const dedupe = (list) => { const seen = new Set(); return (list || []).filter((t) => { if (!t) return false; const k = normKey(t); if (seen.has(k)) return false; seen.add(k); return true; }); };
+const OFFICIAL = /t-series|zee music|sony music|yrf|tips official|saregama|venus|panorama|eros now|speed records|desi music|white hill|aditya music|lahari|think music|junglee|times music|gaana|jio|voot|colors|star/i;
+const SPAM = /mashup|jukebox|non ?stop|back to back|new song 20\d\d|full album|all songs|top \d+|best of|collection|status|ringtone|slowed|reverb|8d audio|bass boosted|nightcore/i;
 const bestImg = (image) => {
   if (!Array.isArray(image)) return image || '';
   const sorted = [...image].sort((a, b) => parseInt(b.quality) - parseInt(a.quality));
@@ -74,14 +78,17 @@ async function jsSearch(q) {
   ]);
   const pick = (r, fn) => r.status === 'fulfilled' ? (r.value.results || []).map(fn).filter(Boolean) : [];
   return {
-    songs: pick(songs, jsTrack), albums: pick(albums, jsColl('album', 'js:al:')),
-    playlists: pick(playlists, jsColl('playlist', 'js:pl:')), artists: pick(artists, jsColl('artist', 'js:ar:')),
+    songs: dedupe(pick(songs, jsTrack)), albums: dedupe(pick(albums, jsColl('album', 'js:al:'))),
+    playlists: dedupe(pick(playlists, jsColl('playlist', 'js:pl:'))),
+    artists: dedupe(pick(artists, jsColl('artist', 'js:ar:'))).filter((x) => !/\b1 songs?\b/i.test(x.subtitle || '')),
   };
 }
 async function ytSearch(q) {
   const d = await invidious('/api/v1/search?q=' + encodeURIComponent(q + ' song') + '&type=video');
-  const songs = (Array.isArray(d) ? d : []).filter((v) => v.lengthSeconds > 40 && v.lengthSeconds < 1200)
-    .map(ytTrack).filter(Boolean).slice(0, 20);
+  const songs = dedupe((Array.isArray(d) ? d : [])
+    .filter((v) => v.lengthSeconds > 60 && v.lengthSeconds < 600 && !SPAM.test(v.title))
+    .map(ytTrack).filter(Boolean)
+    .sort((x, y) => (OFFICIAL.test(y.artist) ? 1 : 0) - (OFFICIAL.test(x.artist) ? 1 : 0))).slice(0, 20);
   return { songs, albums: [], playlists: [], artists: [], videos: [], top: songs[0] || null };
 }
 export async function search(q, src) { return cached('s:' + src + ':' + q.toLowerCase(), 5 * 60e3, () => searchRaw(q, src)); }
@@ -97,8 +104,18 @@ async function searchRaw(q, src) {
 }
 export async function suggest(q) {
   try {
-    const d = await saavn('/search/songs?query=' + encodeURIComponent(q) + '&limit=6');
-    return [...new Set((d.results || []).map((s) => dec(s.name)))].slice(0, 6);
+    const [songs, artists] = await Promise.allSettled([
+      saavn('/search/songs?query=' + encodeURIComponent(q) + '&limit=8'),
+      saavn('/search/artists?query=' + encodeURIComponent(q) + '&limit=4'),
+    ]);
+    const names = [];
+    if (artists.status === 'fulfilled') for (const x of artists.value.results || []) names.push(dec(x.name));
+    if (songs.status === 'fulfilled') for (const s of songs.value.results || []) {
+      names.push(dec(s.name));
+      const ar = s.artists?.primary?.[0]?.name; if (ar) names.push(dec(s.name) + ' ' + dec(ar));
+    }
+    const ql = q.toLowerCase();
+    return [...new Set(names)].sort((x, y) => (y.toLowerCase().includes(ql) ? 1 : 0) - (x.toLowerCase().includes(ql) ? 1 : 0)).slice(0, 6);
   } catch { return []; }
 }
 async function jsShelves() {
@@ -108,7 +125,7 @@ async function jsShelves() {
     ['Arijit Singh hits', async () => (await saavn('/search/songs?query=' + encodeURIComponent('arijit singh hits') + '&limit=20')).results.map(jsTrack)],
     ['Top playlists', async () => (await saavn('/search/playlists?query=' + encodeURIComponent('trending hindi') + '&limit=12')).results.map(jsColl('playlist', 'js:pl:'))],
   ];
-  const out = await Promise.allSettled(defs.map(async ([title, fn]) => ({ title, src: 'js', items: (await fn()).filter(Boolean) })));
+  const out = await Promise.allSettled(defs.map(async ([title, fn]) => ({ title, src: 'js', items: dedupe((await fn()).filter(Boolean)) })));
   return out.filter((r) => r.status === 'fulfilled' && r.value.items.length).map((r) => r.value);
 }
 async function ytShelves() {
@@ -118,7 +135,7 @@ async function ytShelves() {
     ['Romantic hits', 'romantic hindi songs'],
   ];
   const out = await Promise.allSettled(defs.map(async ([title, q]) => ({
-    title, src: 'yt', items: (await ytSearch(q)).songs,
+    title, src: 'yt', items: dedupe((await ytSearch(q)).songs),
   })));
   return out.filter((r) => r.status === 'fulfilled' && r.value.items.length).map((r) => r.value);
 }
@@ -168,7 +185,7 @@ export async function page(id) {
     const feed = id.includes('charts') ? await ytSearch('top hindi songs 2026')
       : id.includes('new_releases') ? await ytSearch('new bollywood song')
       : null;
-    if (feed) return { id, kind: 'page', title: '', subtitle: '', art: '', tracks: feed.songs, shelves: [] };
+    if (feed) return { id, kind: 'page', title: id.includes('charts') ? 'Charts' : 'New releases', subtitle: 'YouTube Music', art: feed.songs[0]?.art || '', tracks: feed.songs, shelves: [] };
     return { id, kind: 'page', title: 'Moods & genres', subtitle: '', art: '', tracks: [], shelves: [], moods: MOODS };
   }
   throw new Error('This page needs the local server version');
@@ -198,7 +215,7 @@ export async function related(id) {
     }
     if (out.length < 10 && seed?.artist) push((await jsSearch(seed.artist.split(',')[0] + ' hits').catch(() => ({ songs: [] }))).songs);
     if (out.length < 10) push((await jsSearch('top hindi songs').catch(() => ({ songs: [] }))).songs);
-    return { tracks: out.slice(0, 20) };
+    return { tracks: dedupe(out).slice(0, 20) };
   }
   throw new Error('bad id');
 }
