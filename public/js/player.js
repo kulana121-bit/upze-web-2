@@ -408,6 +408,7 @@ class Player extends EventTarget {
   async _loadVideo() {
     const t = this.current; const el = this.videoEl;
     if (!t || !el || !this.videoMode) return;
+    if (!(t.src === 'yt' || t.kind === 'video' || t.videoId)) return; // audio song: normal player only
     const seq = this._seq;
     try {
       const vid = await this._videoIdFor(t);
