@@ -4,10 +4,10 @@
 //  - YouTube Music songs: direct audio stream in a plain <audio> element (background play).
 //    The official embedded iframe player is NOT used anywhere — it stops in background.
 // Like the app's router (Routing.kt), a song that can't play on its source fails over to a match on the other one.
-import * as api from './api.js';
-import { settings, setSetting, addHistory, saveSession, loadSession, lean } from './store.js';
-import { downloadUrl } from './downloads.js';
-import { fetchSegments, segmentAt, fadeVolumes } from './playerfx.js';
+import * as api from './api.js?v=15';
+import { settings, setSetting, addHistory, saveSession, loadSession, lean } from './store.js?v=15';
+import { downloadUrl } from './downloads.js?v=15';
+import { fetchSegments, segmentAt, fadeVolumes } from './playerfx.js?v=15';
 
 const EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const EQ_PRESETS = {
