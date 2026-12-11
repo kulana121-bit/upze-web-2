@@ -2,6 +2,8 @@
 import { icon } from './icons.js';
 import { player } from './player.js';
 import * as S from './store.js';
+import * as DL from './downloads.js';
+import { shareTrack, THEME_PRESETS } from './extras.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -126,7 +128,8 @@ export function trackMenu(anchor, t, extra = []) {
     { icon: 'playlist_add', label: 'Add to playlist…', run: () => pickPlaylist([t]) },
     ...(artist ? [{ icon: 'person', label: `Go to ${artist.name}`, run: () => go('#/page/' + encodeURIComponent(artist.id)) }] : []),
     ...(t.albumId ? [{ icon: 'album', label: 'Go to album', run: () => go('#/page/' + encodeURIComponent(t.albumId)) }] : []),
-    { icon: 'share', label: 'Copy link', run: () => copyLink(t) },
+    { icon: 'download', label: 'Download for offline', run: () => downloadFlow(t) },
+    { icon: 'share', label: 'Share', run: async () => { const r = await shareTrack(t).catch(() => 'copied'); toast(r === 'shared' ? 'Shared' : 'Link copied'); } },
     ...extra,
   ];
   menu(anchor, entries, `<div class="mh"><img src="${img(t.art)}" alt=""><div style="min-width:0"><div class="ell" style="font-weight:600">${esc(t.title)}</div><div class="ell dim" style="font-size:13px">${esc(t.artist)}</div></div></div>`);
@@ -141,6 +144,35 @@ export async function startRadio(t) {
   } catch (e) { toast(e.message); }
 }
 
+/** Download a track for offline: JioSaavn direct; YouTube via its JioSaavn match (YT streams have no CORS). */
+export async function downloadFlow(t) {
+  try {
+    if (await DL.isDownloaded(t.id)) { toast('Already downloaded'); return true; }
+    toast(`Downloading ${t.title}…`);
+    let last = -1;
+    const onProgress = (f) => { const pc = Math.round((typeof f === 'number' ? f : f?.ratio ?? f?.fraction ?? 0) * 100); if (pc >= last + 25 && pc < 100) { last = pc; toast(`Downloading ${t.title}… ${pc}%`); } };
+    if (t.src === 'js') {
+      let track = t;
+      if (!t.urls?.length) { const { stream } = await import('./api.js'); const st = await stream(t.id); track = { ...t, urls: [{ q: st.kbps || 320, url: st.url }] }; }
+      await DL.downloadTrack(track, { onProgress });
+    } else if (t.src === 'local') { toast('Local file is already on this device'); return false; }
+    else {
+      const { match } = await import('./api.js');
+      const alt = await match(t, 'js').then((r) => r.track).catch(() => null);
+      if (!alt) { toast("Couldn't download: no JioSaavn match for this YouTube song"); return false; }
+      let track = alt;
+      if (!alt.urls?.length) { const { stream } = await import('./api.js'); const st = await stream(alt.id); track = { ...alt, urls: [{ q: st.kbps || 320, url: st.url }] }; }
+      await DL.downloadTrack({ ...track, id: t.id, title: t.title, artist: t.artist, artists: t.artists, art: t.art, videoId: t.videoId, src: t.src, kind: t.kind }, { onProgress });
+    }
+    toast(`Downloaded ${t.title}`);
+    return true;
+  } catch (e) { toast(`Download failed: ${e.message || e}`); return false; }
+}
+export async function downloadAllFlow(tracks) {
+  let ok = 0, fail = 0;
+  for (const t of tracks) { (await downloadFlow(t)) ? ok++ : fail++; }
+  toast(`Downloads: ${ok} saved${fail ? `, ${fail} failed` : ''}`);
+}
 export function copyLink(t) {
   const url = t.src === 'js' ? `https://www.jiosaavn.com/search/song/${encodeURIComponent(t.title)}` : `https://music.youtube.com/watch?v=${t.videoId}`;
   navigator.clipboard?.writeText(url).then(() => toast('Link copied'), () => toast(url));
@@ -253,6 +285,16 @@ export function applyTheme(colors) {
   root.style.setProperty('--rs', S.settings.corners);
   const st = root.style;
   ['--canvas', '--s1', '--s2', '--s3', '--accent', '--on-accent', '--accent-c', '--text2'].forEach((v) => st.removeProperty(v));
+  const preset = THEME_PRESETS.find((x) => x.id === S.settings.themePreset);
+  if (preset) {
+    root.dataset.theme = preset.settings?.theme === 'light' ? 'light' : 'dark';
+    root.dataset.black = preset.settings?.pureBlack ? '1' : '0';
+    root.dataset.motion = preset.settings?.reduceMotion ? 'reduce' : '';
+    for (const [k, v] of Object.entries(preset.vars || {})) st.setProperty(k, v);
+    if (preset.accent) st.setProperty('--accent', preset.accent);
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', preset.vars?.['--canvas'] || '#0F0F12');
+    return;
+  }
   const c = S.settings.artColors ? colors : null;
   if (c) {
     const H = Math.round(c.h * 360); const sat = Math.round(c.s * 100);
