@@ -7,6 +7,8 @@ import { icon } from './icons.js';
 import { player } from './player.js';
 import { $, esc, img, fmt, reg, trackRow, toast, menu, trackMenu, go, artColors, applyTheme, listOf } from './ui.js';
 import { dragReorder } from './views.js';
+import { Visualizer } from './playerfx.js';
+import { shareLyricsCard } from './extras.js';
 
 let pane = 'lyrics';
 let lyr = null; let lyrFor = null; let lastUserScroll = 0;
@@ -46,11 +48,14 @@ export function mountNowPlaying() {
           <button class="iconbtn big" data-next aria-label="Next">${icon('skip_next', true)}</button>
           <button class="iconbtn tog" data-repeat aria-label="Repeat">${icon('repeat')}</button>
         </div>
+        <canvas id="np-viz" class="hidden" aria-hidden="true"></canvas>
+        <div class="viz-note hidden" id="np-viz-note">Visualizer JioSaavn / downloaded / local songs pe chalta hai — YouTube stream block karta hai</div>
         <div class="gchips">
           <button class="gchip" data-pane="lyrics">${icon('lyrics')}Lyrics</button>
           <button class="gchip" data-pane="queue">${icon('queue_music')}Up next</button>
           <button class="gchip np-only-m" data-pane="related">${icon('auto_awesome')}Related</button>
           <button class="gchip" data-sleep id="np-sleep">${icon('bedtime')}<span>Sleep</span></button>
+          <button class="gchip" data-viz>${icon('graphic_eq')}<span>Visualizer</span></button>
         </div>
       </div>
     </div>
@@ -77,6 +82,8 @@ export function mountNowPlaying() {
     if (b.dataset.sv) { player.setVideoMode(b.dataset.sv === 'VIDEO'); return paintVideo(); }
     if (b.matches('#np-vpill')) return qualityMenu(b);
     if (b.matches('[data-sleep]')) return sleepMenu(b);
+    if (b.matches('[data-viz]')) { S.setSetting('visualizer', !S.settings.visualizer); player.applyEq(); return paintViz(); }
+    if (b.matches('[data-lyr-share]')) return shareCurrentLine();
     if (b.dataset.pane) {
       const same = pane === b.dataset.pane && !$('#np-pane').classList.contains('closed-m');
       pane = b.dataset.pane;
@@ -124,12 +131,35 @@ export function mountNowPlaying() {
   paint();
 }
 
+let viz = null;
+function paintViz() {
+  const cv = $('#np-viz'); if (!cv) return;
+  const on = S.settings.visualizer;
+  const analyser = on ? player.getAnalyser() : null;
+  cv.classList.toggle('hidden', !on || !analyser);
+  $('#np-viz-note').classList.toggle('hidden', !on || !!analyser);
+  document.querySelector('#np [data-viz]')?.classList.toggle('on', !!on);
+  if (on && analyser && isOpen()) {
+    if (!viz) viz = new Visualizer(cv, { bars: 40 });
+    viz.attach(analyser);
+    viz.setColor?.(getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());
+    viz.start();
+  } else viz?.stop();
+}
+async function shareCurrentLine() {
+  const t = player.current; if (!t || !lyr?.lines?.length) return toast('Lyrics load hone do pehle');
+  const line = (lastLine >= 0 && lyr.lines[lastLine]?.text) || lyr.lines.find((l) => l.text)?.text || t.title;
+  try {
+    const r = await shareLyricsCard({ line, title: t.title, artist: t.artist, art: t.art });
+    toast(r === 'shared' ? 'Lyrics card shared' : 'Lyrics card saved');
+  } catch (e) { toast(e.message || 'Share failed'); }
+}
 export const isOpen = () => $('#np').classList.contains('open');
 export function open() {
   if (!player.current) return;
-  $('#np').classList.add('open'); paint(); renderPane(); history.pushState({ np: 1 }, '');
+  $('#np').classList.add('open'); paint(); renderPane(); paintViz(); history.pushState({ np: 1 }, '');
 }
-export function close() { if (!isOpen()) return; $('#np').classList.remove('open'); if (history.state?.np) history.back(); }
+export function close() { if (!isOpen()) return; viz?.stop(); $('#np').classList.remove('open'); if (history.state?.np) history.back(); }
 window.addEventListener('popstate', () => { if (isOpen()) $('#np').classList.remove('open'); });
 
 export function bindSeek(el) {
@@ -152,7 +182,7 @@ function paint() {
   $('#np-by').innerHTML = (t.artists?.length ? t.artists : [{ name: t.artist }]).map((a) => (a.id ? `<a href="javascript:void 0" data-artist="${esc(a.id)}">${esc(a.name)}</a>` : esc(a.name))).join(', ') + (t.album ? ` · ${esc(t.album)}` : '');
   $('#np-from').textContent = player.context?.title || (t.album || 'Your queue');
   paintVideo();
-  paintLike(); paintState(); paintTime(player.position);
+  paintLike(); paintState(); paintTime(player.position); paintViz();
   artColors(t.art).then(applyTheme);
 }
 function paintVideo() {
@@ -238,7 +268,8 @@ async function loadLyrics() {
 function drawLyrics() {
   const body = $('#pane-body');
   if (!lyr) { body.innerHTML = `<div class="empty">${icon('lyrics')}<h3>No lyrics for this song</h3><div>Lyrics come from LRCLIB, a free community library.</div></div>`; return; }
-  body.innerHTML = `<div class="lyrics ${lyr.synced ? '' : 'plain'}">${lyr.lines.map((l) => `<p ${lyr.synced ? `data-t="${l.t}"` : ''}>${esc(l.text)}</p>`).join('')}<div class="dim" style="font-size:12px;margin-top:30px">Lyrics: LRCLIB</div></div>`;
+  body.innerHTML = `<div style="display:flex;justify-content:flex-end;margin-bottom:6px"><button class="btn tonal" data-lyr-share style="height:36px">${icon('share')}Share line as card</button></div><div class="lyrics ${lyr.synced ? '' : 'plain'}">${lyr.lines.map((l) => `<p ${lyr.synced ? `data-t="${l.t}"` : ''}>${esc(l.text)}</p>`).join('')}<div class="dim" style="font-size:12px;margin-top:30px">Lyrics: LRCLIB · line tap = seek, Share = current line ka card</div></div>`;
+  body.querySelector('[data-lyr-share]').addEventListener('click', shareCurrentLine);
   syncLyrics(player.position, true);
 }
 let lastLine = -1;
