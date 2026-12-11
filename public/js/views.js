@@ -274,7 +274,9 @@ function renderResults(q, r) {
           <div style="min-width:0"><div class="dim" style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.08em">Top result · ${esc(top.kind)}</div>
           <div style="font-size:26px;font-weight:700;letter-spacing:-.02em" class="ell">${esc(top.title)}</div><div class="muted ell">${esc(top.artist || top.subtitle || '')}</div>
           ${isTrack(top) ? `<button class="btn primary" style="margin-top:12px" data-play="${topId}:0">${icon('play_arrow', true)}Play</button>` : ''}</div></div>` : '';
-      html += `<div class="split" style="margin-top:20px"><div>${shelf('Top result', topHtml)}</div><div>${shelf(first[0] === y ? 'Songs · YouTube Music' : 'Songs · JioSaavn', tracksBlock(songsA.slice(0, 5)))}</div></div>`;
+      html += songsA.length
+        ? `<div class="split" style="margin-top:20px"><div>${shelf('Top result', topHtml)}</div><div>${shelf(first[0] === y ? 'Songs · YouTube Music' : 'Songs · JioSaavn', tracksBlock(songsA.slice(0, 5)))}</div></div>`
+        : shelf('Top result', topHtml);
     }
     if (want('songs') && songsA.length > 5) html += shelf('More songs', tracksBlock(songsA.slice(5, 15)));
     if (want('songs') && songsB.length) html += shelf(first[1] === j ? 'Songs · JioSaavn' : 'Songs · YouTube Music', tracksBlock(songsB.slice(0, 10)));
@@ -490,7 +492,7 @@ const SET_ENTRIES = {
   playback: ['play_arrow', 'Playback', 'crossfade gapless autoplay infinite radio sleep sponsorblock speed youtube jiosaavn background'],
   sound: ['graphic_eq', 'Sound', 'equalizer eq preset bass levelling normalize visualizer beat'],
   lyrics: ['lyrics', 'Lyrics', 'lrclib synced share card line'],
-  appearance: ['palette', 'Appearance', 'theme dark light pure black dynamic colour artwork accent'],
+  appearance: ['palette', 'Appearance', 'theme presets obsidian nord vaporwave amoled dark light pure black dynamic colour artwork accent'],
   customize: ['tune', 'Customize', 'theme presets obsidian nord vaporwave amoled corners roundness reduce motion visualizer'],
   sources: ['explore', 'Sources', 'home feed search priority region languages jiosaavn youtube music'],
   artists: ['person', 'Your artists', 'artists follow favourite top recommendations'],
@@ -545,6 +547,11 @@ export function settingsView(page = '') {
   });
 }
 
+const presetPicker = (st) => `<div class="set" style="align-items:flex-start">${icon('palette')}<div class="lbl"><b>Theme presets</b><span>Android app wale 8 themes — Obsidian, Nord, Vaporwave, AMOLED…</span>
+      <div class="preset-row">
+        <button class="preset ${!st.themePreset ? 'on' : ''}" data-preset=""><span class="sw" style="background:var(--s2)"><i style="background:var(--accent)"></i></span>None<br><small>Artwork colours</small></button>
+        ${THEME_PRESETS.map((pr) => `<button class="preset ${st.themePreset === pr.id ? 'on' : ''}" data-preset="${esc(pr.id)}"><span class="sw" style="background:${esc(pr.vars?.['--canvas'] || '#16161A')}"><i style="background:${esc(pr.accent || pr.vars?.['--accent'] || '#B9C3FF')}"></i></span>${esc(pr.name)}</button>`).join('')}
+      </div></div></div>`;
 function settingsPage(page) {
   const st = S.settings;
   const [, title] = SET_ENTRIES[page];
@@ -576,13 +583,10 @@ function settingsPage(page) {
     ${sel('theme', 'Theme', 'Dark, light or follow your system', 'dark_mode', [['dark', 'Dark'], ['light', 'Light'], ['system', 'System']])}
     ${sw('pureBlack', 'Pure black', 'True black surfaces in dark theme (OLED)', 'dark_mode')}
     ${sw('artColors', 'Colours from artwork', 'The whole app takes its colours from what is playing', 'palette')}
-    <div class="set">${icon('palette')}<div class="lbl"><b>Accent colour</b><span>Used when "Colours from artwork" is off</span></div><input type="color" data-set="accent" value="${esc(st.accent)}" style="width:48px;height:36px;border:0;background:none;cursor:pointer"></div></div>`;
+    <div class="set">${icon('palette')}<div class="lbl"><b>Accent colour</b><span>Used when "Colours from artwork" is off</span></div><input type="color" data-set="accent" value="${esc(st.accent)}" style="width:48px;height:36px;border:0;background:none;cursor:pointer"></div>
+    ${presetPicker(st)}</div>`;
   else if (page === 'customize') body = `<div class="set-group">
-    <div class="set" style="align-items:flex-start">${icon('palette')}<div class="lbl"><b>Theme presets</b><span>Android app wale themes</span>
-      <div class="preset-row">
-        <button class="preset ${!st.themePreset ? 'on' : ''}" data-preset=""><span class="sw" style="background:var(--s2)"><i style="background:var(--accent)"></i></span>None<br><small>Artwork colours</small></button>
-        ${THEME_PRESETS.map((pr) => `<button class="preset ${st.themePreset === pr.id ? 'on' : ''}" data-preset="${esc(pr.id)}"><span class="sw" style="background:${esc(pr.vars?.['--canvas'] || '#16161A')}"><i style="background:${esc(pr.accent || pr.vars?.['--accent'] || '#B9C3FF')}"></i></span>${esc(pr.name)}</button>`).join('')}
-      </div></div></div>
+    ${presetPicker(st)}
     <div class="set">${icon('tune')}<div class="lbl"><b>Corner roundness</b><span>${Math.round(st.corners * 100)}% · cards, rows, artwork and sheets</span></div><input type="range" class="slim" min="0.5" max="1.5" step="0.05" value="${st.corners}" data-set="corners" style="width:180px;--v:${(st.corners - 0.5) * 100}%"></div>
     ${sw('reduceMotion', 'Reduce motion', 'Turn off the drifting aura and transitions', 'auto_awesome')}
     ${sw('visualizer', 'Visualizer', 'Player me beat bars', 'graphic_eq')}</div>`;
@@ -684,7 +688,7 @@ function wireSettings(page) {
     v.querySelector('[data-diag-run]').addEventListener('click', async (e) => {
       e.currentTarget.disabled = true;
       const tests = [
-        ['JioSaavn', () => fetch('https://saavn.sumit.co/api/search/songs?query=tum%20hi%20ho&limit=1')],
+        ['JioSaavn', () => fetch('https://saavnx.vercel.app/api/search/songs?query=tum%20hi%20ho&limit=1')],
         ['YouTube (Invidious)', () => fetch('https://yt.chocolatemoo53.com/api/v1/search?q=tum+hi+ho&type=video')],
         ['YouTube fallback (Piped)', () => fetch('https://pipedapi.ducks.party/search?q=tum+hi+ho&filter=videos')],
         ['SponsorBlock', () => fetch('https://sponsor.ajay.app/api/skipSegments?videoID=dQw4w9WgXcQ&categories=%5B%22sponsor%22%5D')],
