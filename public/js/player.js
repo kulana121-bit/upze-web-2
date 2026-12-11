@@ -58,6 +58,15 @@ class Player extends EventTarget {
     this._restore();
     setInterval(() => this._persist(), 5000);
     window.addEventListener('pagehide', () => this._persist());
+    document.addEventListener('visibilitychange', () => {
+      // Screen off / tab hidden: make sure the audio element + media session stay alive.
+      if (document.hidden && this.playing) {
+        this._media(); this._mediaState();
+        const el = this.backend === 'ytaudio' ? this.ytAudio : this.backend === 'audio' ? this.audio : null;
+        if (el && el.paused && !el.ended) el.play().catch(() => {});
+        this._ctx?.resume?.();
+      }
+    });
   }
 
   get current() { return this.queue[this.index] || null; }
@@ -227,7 +236,15 @@ class Player extends EventTarget {
       return;
     } catch (e) {
       if (seq !== this._seq) return;
-      // Stream unavailable: fall back to the official embedded player (no background play).
+      // Stream unavailable: JioSaavn match next (still background-safe audio),
+      // official embedded player only as the last resort (no background play).
+      const t = this.current;
+      if (t && autoplay) {
+        const alt = await api.match(t, 'js').then((r) => r.track).catch(() => null);
+        if (alt && seq === this._seq) {
+          try { this.via = 'JioSaavn match'; await this._playSaavn(alt, autoplay, startAt, seq); return; } catch { /* iframe below */ }
+        }
+      }
     }
     const YT = await loadYt();
     if (seq !== this._seq) return;
