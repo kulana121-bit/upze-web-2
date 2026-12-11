@@ -28,7 +28,7 @@ export function trackRow(t, list, i, { num = false, showArt = true } = {}) {
   const cls = `trk${num ? ' numbered' : ''}${showArt ? '' : ' noart'}${now ? ' now' : ''}`;
   return `<div class="${cls}" data-list="${list}" data-i="${i}" tabindex="0" role="button" aria-label="Play ${esc(t.title)}">
     ${num ? `<span class="num">${now ? '<span class="eq-bars"><i></i><i></i><i></i></span>' : i + 1}</span>` : ''}
-    ${showArt ? `<img loading="lazy" src="${img(t.art)}" alt="">` : ''}
+    ${showArt ? `<img loading="lazy" decoding="async" src="${img(t.art)}" alt="">` : ''}
     <div class="meta"><div class="tt">${esc(t.title)}</div><div class="ta">${t.explicit ? '<span class="tag e">E</span>' : ''}${srcTag(t)}<span class="ell">${esc(t.artist)}${t.album && !num ? ' • ' + esc(t.album) : ''}</span></div></div>
     <span class="dur">${t.duration ? fmt(t.duration) : ''}</span>
     <button class="iconbtn more" data-more="${list}:${i}" aria-label="More">${icon('more_vert')}</button>
@@ -45,7 +45,7 @@ export function card(item, list, i) {
   const isSong = item.kind === 'song' || item.kind === 'video';
   const sub = isSong ? item.artist : item.subtitle || { album: 'Album', playlist: 'Playlist', artist: 'Artist' }[item.kind] || '';
   return `<div class="card ${round ? 'round' : ''}" data-item="${list}:${i}" tabindex="0" role="button">
-    <div class="art-wrap"><img class="art" loading="lazy" src="${img(item.art)}" alt="">
+    <div class="art-wrap"><img class="art" loading="lazy" decoding="async" src="${img(item.art)}" alt="">
       ${item.id?.startsWith('js:') ? '<span class="badge-src">JioSaavn</span>' : ''}
       ${round ? '' : `<span class="play-fab" data-play="${list}:${i}">${icon('play_arrow', true)}</span>`}</div>
     <div class="t">${esc(item.title)}</div><div class="s">${esc(sub)}</div></div>`;
