@@ -231,6 +231,24 @@ async function ytStreamRaw(videoId) {
   }
   throw err || new Error('YouTube stream unavailable');
 }
+export async function ytVideo(videoId) {
+  return cached('ytvid:' + videoId, 30 * 60e3, async () => {
+    let err;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const d = await invidious('/api/v1/videos/' + videoId);
+        const vids = (d.adaptiveFormats || [])
+          .filter((f) => String(f.type).startsWith('video/mp4') && f.url && f.qualityLabel)
+          .map((f) => ({ height: parseInt(f.qualityLabel) || 0, label: f.qualityLabel, url: f.url }))
+          .filter((f) => f.height >= 240);
+        const byHeight = [...new Map(vids.map((v) => [v.height, v])).values()].sort((x, y) => x.height - y.height);
+        if (byHeight.length) return byHeight;
+        throw new Error('No video renditions');
+      } catch (e) { err = e; }
+    }
+    throw err || new Error('Video unavailable');
+  });
+}
 export async function match(t, to) {
   const q = (t.title + ' ' + (t.artist || '').split(',')[0]).trim();
   if (to === 'yt') { const r = await ytSearch(q); return { track: r.songs[0] || null }; }
