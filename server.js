@@ -5,7 +5,7 @@
 //
 // Why a server at all: music.youtube.com and jiosaavn.com don't send CORS headers, so no web page can read them
 // directly. This server runs on YOUR machine and talks only to those two sites. Audio never passes through it:
-// YouTube plays in YouTube's official embedded player, JioSaavn plays straight from its own saavncdn.com CDN.
+// YouTube plays from a direct audio stream (background-safe), JioSaavn straight from its own saavncdn.com CDN.
 // No NetEase / third-party proxy, no accounts, no tracking, nothing stored on disk.
 'use strict';
 
