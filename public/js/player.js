@@ -53,6 +53,8 @@ class Player extends EventTarget {
     document.body?.append(this.audio, this.ytAudio);
     this.audio.style.display = this.ytAudio.style.display = 'none';
     this.yt = null; this.ytTimer = null;
+    this.videoMode = settings.videoSongMode === 'VIDEO';
+    this.videoEl = null; this.videoRenditions = []; this.videoHeight = 0; this._videoFor = null;
     this.backend = null; // 'audio' | 'ytaudio' | 'yt' (iframe fallback)
     this._wireAudio();
     this._restore();
@@ -173,6 +175,7 @@ class Player extends EventTarget {
     this._media();
     this._persist();
     this._prepareNext();
+    if (this.videoMode) this._loadVideo();
   }
 
   /** Infinite play + fast next: top the queue up BEFORE it runs out, and warm the next stream. */
@@ -438,11 +441,75 @@ class Player extends EventTarget {
     if (now - (this._lastTick || 0) < 200) return;
     this._lastTick = now;
     const pos = this.position;
+    this._syncVideo();
     if (this.current && this.playing && pos > 10 && this._counted !== this.current.id) { this._counted = this.current.id; addHistory(this.current); }
     this.emit('time', pos);
     if ('mediaSession' in navigator && this.duration && navigator.mediaSession.setPositionState) {
       try { navigator.mediaSession.setPositionState({ duration: this.duration, position: Math.min(pos, this.duration), playbackRate: settings.speed }); } catch { /* not supported */ }
     }
+  }
+
+  // ---- Song | Video (VideoPlayer.kt): picture rides on the same audio, switch is instant ----
+  attachVideo(el) { this.videoEl = el; if (this.videoMode) this._loadVideo(); }
+  async setVideoMode(on) {
+    this.videoMode = on;
+    setSetting('videoSongMode', on ? 'VIDEO' : 'AUDIO');
+    this.emit('video');
+    if (on) await this._loadVideo();
+    else if (this.videoEl) { this.videoEl.pause(); this.videoEl.removeAttribute('src'); this.videoEl.load(); this._videoFor = null; }
+  }
+  async _videoIdFor(t) {
+    if (!t) return null;
+    if (t.videoId) return t.videoId;
+    const alt = await api.match(t, 'yt').then((r) => r.track).catch(() => null);
+    return alt?.videoId || null;
+  }
+  _pickRendition() {
+    const list = this.videoRenditions;
+    if (!list.length) return null;
+    const want = settings.videoQuality === 'auto' ? (navigator.connection?.saveData ? 360 : 720) : +settings.videoQuality;
+    return [...list].reverse().find((r) => r.height <= want) || list[0];
+  }
+  async _loadVideo() {
+    const t = this.current; const el = this.videoEl;
+    if (!t || !el || !this.videoMode) return;
+    const seq = this._seq;
+    try {
+      const vid = await this._videoIdFor(t);
+      if (!vid || seq !== this._seq || !this.videoMode) return;
+      this.videoRenditions = await api.ytVideo(vid);
+      if (seq !== this._seq || !this.videoMode) return;
+      const r = this._pickRendition();
+      this.videoHeight = r.height; this._videoFor = t.id;
+      el.src = r.url; el.muted = true; el.playsInline = true;
+      el.currentTime = this.position;
+      if (this.playing && !document.hidden) el.play().catch(() => {});
+      this.emit('video');
+    } catch (e) {
+      this.emit('toast', "This video can't play right now — song continues");
+      this.videoMode = false; setSetting('videoSongMode', 'AUDIO'); this.emit('video');
+    }
+  }
+  async setVideoQuality(q) {
+    setSetting('videoQuality', q);
+    if (!this.videoMode || !this.videoEl || !this.videoRenditions.length) return;
+    const r = this._pickRendition();
+    if (r && r.height !== this.videoHeight) {
+      this.videoHeight = r.height;
+      this.videoEl.src = r.url; this.videoEl.currentTime = this.position;
+      if (this.playing && !document.hidden) this.videoEl.play().catch(() => {});
+    }
+    this.emit('video');
+  }
+  _syncVideo() {
+    const el = this.videoEl;
+    if (!this.videoMode || !el || !el.src) return;
+    if (document.hidden) { if (!el.paused) el.pause(); return; } // audio continues in background
+    if (this.playing && el.paused) el.play().catch(() => {});
+    if (!this.playing && !el.paused) el.pause();
+    const drift = Math.abs(el.currentTime - this.position);
+    if (drift > 0.4) el.currentTime = this.position;
+    el.playbackRate = settings.speed;
   }
 
   _mediaState() {
