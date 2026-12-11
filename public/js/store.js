@@ -31,6 +31,12 @@ export const DEFAULTS = {
   volume: 0.9,
   videoSongMode: 'AUDIO', // AUDIO | VIDEO (Song|Video switch, like the app)
   videoQuality: 'auto',   // auto | 360 | 480 | 720 | 1080
+  crossfade: 0,           // seconds 0-12 (Android default 0)
+  gapless: true,          // preload + instant switch at song end
+  sponsorBlock: true,     // skip intro/outro/sponsor on YouTube songs
+  visualizer: false,      // beat bars in player (JioSaavn/downloaded/local only)
+  themePreset: '',        // '' = none, else Android preset id
+  searchType: 'all',      // all|songs|videos|albums|artists|playlists
 };
 
 export const settings = { ...DEFAULTS, ...read('settings', {}) };
@@ -39,7 +45,7 @@ export function setSetting(key, value) { settings[key] = value; write('settings'
 // ---- tracks: stored lean, so lists stay small ---------------------------------------------------------------------------
 export const lean = (t) => t && ({
   id: t.id, kind: t.kind === 'video' ? 'video' : 'song', src: t.src, videoId: t.videoId, title: t.title, artist: t.artist,
-  artists: (t.artists || []).slice(0, 4), album: t.album || '', albumId: t.albumId || null, duration: t.duration || 0, art: t.art || '', explicit: !!t.explicit, urls: t.urls || undefined,
+  artists: (t.artists || []).slice(0, 4), album: t.album || '', albumId: t.albumId || null, duration: t.duration || 0, art: t.art || '', explicit: !!t.explicit, urls: t.urls || undefined, localUrl: t.localUrl || undefined, downloaded: !!t.downloaded || undefined,
 });
 
 // ---- likes ----------------------------------------------------------------------------------------------------------------
@@ -85,6 +91,7 @@ export function onRepeat(n = 5) {
   const since = Date.now() - 30 * 864e5;
   return Object.values(stats.tracks).filter((s) => s.last >= since && s.plays >= 2).sort((a, b) => b.plays - a.plays).slice(0, n).map((s) => ({ ...s.t, plays: s.plays }));
 }
+export const statsData = () => stats;
 export const topArtists = (n = 10) => Object.values(stats.artists).sort((a, b) => b.score - a.score).slice(0, n);
 
 // ---- playlists ----------------------------------------------------------------------------------------------------------
@@ -150,3 +157,9 @@ export function importAll(json) {
   emit('all');
 }
 export function resetAll() { Object.keys(localStorage).filter((k) => k.startsWith(K)).forEach((k) => localStorage.removeItem(k)); location.reload(); }
+
+// ---- local files (this session only; object URLs die on reload) ----
+let locals = [];
+export const localList = () => locals;
+export function addLocal(tracks) { locals = [...tracks, ...locals.filter((x) => !tracks.some((t) => t.id === x.id))]; emit('locals'); return locals; }
+export function removeLocal(id) { locals = locals.filter((x) => x.id !== id); emit('locals'); }
