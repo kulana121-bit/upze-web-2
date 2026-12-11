@@ -33,7 +33,7 @@ export function mountNowPlaying() {
           <button class="np-vpill" id="np-vpill" aria-label="Video quality">${icon('videocam')}<span>Auto</span></button>
         </div>
       </div>
-      <div class="np-art" id="np-art"><img id="np-img" alt=""><div class="refl" id="np-refl"></div><div id="ytbox"><div id="ytplayer"></div></div></div>
+      <div class="np-art" id="np-art"><img id="np-img" alt=""><div class="refl" id="np-refl"></div></div>
       <div class="deck">
         <div class="deck-t"><div class="meta"><h2 id="np-title"></h2><div class="by" id="np-by"></div></div>
           <button class="iconbtn" data-like aria-label="Like" id="np-like">${icon('favorite')}</button></div>
