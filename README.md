@@ -21,7 +21,7 @@ then visit `http://<your-computer's-IP>:8787`. Other port: `PORT=9000 node serve
 YouTube Music and JioSaavn don't allow other websites to read their data from a browser (no CORS), so a pure web page
 cannot search them. `server.js` runs **on your own computer**, has **no dependencies**, stores **nothing on disk**, and
 talks only to music.youtube.com and jiosaavn.com. It is not a third-party proxy:
-- **YouTube songs** play in YouTube's **official embedded player** (youtube-nocookie.com). No stream is downloaded or deciphered.
+- **YouTube songs** play from a direct audio stream in a plain audio element, so background / screen-off playback works. The official embedded player is not used.
 - **JioSaavn songs** play **straight from JioSaavn's CDN** (saavncdn.com) in your browser. Audio never passes through the server.
 - **Lyrics** come from LRCLIB directly.
 - It listens on 127.0.0.1 only (unless you set HOST), sends strict security headers (CSP, no framing, no sniffing).
@@ -35,12 +35,11 @@ talks only to music.youtube.com and jiosaavn.com. It is not a third-party proxy:
 - **Library:** your playlists (create, rename, delete, drag to reorder), Liked songs, History, followed artists, saved albums/playlists, backup.
 - **Aura Now Playing:** artwork colours drifting behind a blurred wash, breathing artwork with reflection, glass deck, thick seek bar, morphing play button, Lyrics (synced, tap a line to jump), Up next (drag to reorder), Related, Video (YouTube), Sleep timer with fade, speed. Double-click artwork to like, swipe to skip on phones.
 - **Playback:** queue, play next, shuffle, repeat one/all, Infinite play, start radio, failover between sources (a YouTube song the owner blocks from embedding plays from JioSaavn instead, and the other way round), media keys and lock-screen controls, keyboard shortcuts.
-- **Sound (JioSaavn audio):** 10-band EQ with presets, bass boost, volume levelling. YouTube's player can't be processed by any website.
+- **Sound (JioSaavn audio):** 10-band EQ with presets, bass boost, volume levelling.
 - **Appearance:** dark / light / system, pure black, colours from artwork, accent colour, corner roundness, reduce motion. Sidebar + player bar on desktop, floating Orb dock on phones.
 
 ## Good to know
-- On phones, YouTube's embedded player stops when the screen is off. Turn on **Settings › Playback › Play YouTube songs from JioSaavn when possible** for background play (and no video ads) whenever JioSaavn has the same song.
-- A few YouTube songs can't be embedded by their owner; UpZe then plays the JioSaavn match, or skips if there is none.
+- If a YouTube stream is unavailable, UpZe plays the JioSaavn match, or skips if there is none.
 - No accounts and no sign-in in this version, so YouTube Music Premium / your YT library aren't used.
 
 License: GPL-3.0-or-later, like UpZe.
