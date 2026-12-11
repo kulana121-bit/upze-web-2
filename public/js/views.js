@@ -1,14 +1,14 @@
 // Screens: Home (Spotlight), Explore, Search, Library, collection / artist pages, Liked, History, playlists, Settings.
-import * as api from './api.js?v=15';
-import * as S from './store.js?v=15';
-import { icon } from './icons.js?v=15';
-import { player, EQ_PRESETS, EQ_FREQS } from './player.js?v=15';
+import * as api from './api.js?v=16';
+import * as S from './store.js?v=16';
+import { icon } from './icons.js?v=16';
+import { player, EQ_PRESETS, EQ_FREQS } from './player.js?v=16';
 import {
   $, esc, img, fmt, reg, listOf, tracksBlock, cardRow, quickPicks, shelf, skeleton, emptyState, card, trackRow,
   toast, prompt, confirmDialog, go, openItem, applyTheme, artColors, downloadAllFlow,
-} from './ui.js?v=15';
-import * as DL from './downloads.js?v=15';
-import { THEME_PRESETS, voiceSearch, localFilesToTracks, computeStats } from './extras.js?v=15';
+} from './ui.js?v=16';
+import * as DL from './downloads.js?v=16';
+import { THEME_PRESETS, voiceSearch, localFilesToTracks, computeStats } from './extras.js?v=16';
 
 const view = () => $('#view');
 const isTrack = (x) => x && (x.kind === 'song' || x.kind === 'video');
