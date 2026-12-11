@@ -45,8 +45,15 @@ class Player extends EventTarget {
     this.audio = new Audio();
     this.audio.crossOrigin = 'anonymous';
     this.audio.preload = 'auto';
+    // Plain element for YouTube audio streams: no CORS on googlevideo, so it must NOT go
+    // through the EQ graph (that would silence it). A plain <audio> + MediaSession is
+    // what gives background / screen-off playback.
+    this.ytAudio = new Audio();
+    this.ytAudio.preload = 'auto';
+    document.body?.append(this.audio, this.ytAudio);
+    this.audio.style.display = this.ytAudio.style.display = 'none';
     this.yt = null; this.ytTimer = null;
-    this.backend = null; // 'audio' | 'yt'
+    this.backend = null; // 'audio' | 'ytaudio' | 'yt' (iframe fallback)
     this._wireAudio();
     this._restore();
     setInterval(() => this._persist(), 5000);
@@ -60,15 +67,17 @@ class Player extends EventTarget {
   get position() {
     if (!this.backend) return this._resumeAt || 0;
     if (this.backend === 'yt') return this.yt?.getCurrentTime?.() || 0;
+    if (this.backend === 'ytaudio') return this.ytAudio.currentTime || 0;
     return this.audio.currentTime || 0;
   }
   get duration() {
-    const d = this.backend === 'yt' ? this.yt?.getDuration?.() : this.audio.duration;
+    const d = this.backend === 'yt' ? this.yt?.getDuration?.() : this.backend === 'ytaudio' ? this.ytAudio.duration : this.audio.duration;
     return Number.isFinite(d) && d > 0 ? d : this.current?.duration || 0;
   }
   get buffered() {
     if (this.backend === 'yt') return (this.yt?.getVideoLoadedFraction?.() || 0) * this.duration;
-    const b = this.audio.buffered; return b.length ? b.end(b.length - 1) : 0;
+    const el = this.backend === 'ytaudio' ? this.ytAudio : this.audio;
+    const b = el.buffered; return b.length ? b.end(b.length - 1) : 0;
   }
 
   // ---- queue -------------------------------------------------------------------------------------------------------------
@@ -161,7 +170,7 @@ class Player extends EventTarget {
     if (!id) throw new Error('No JioSaavn id');
     const s = await api.stream(id);
     if (seq !== this._seq) return;
-    this._stopYt();
+    this._stopYt(); this.ytAudio.pause();
     this.backend = 'audio';
     this._graph();
     this._ctx?.resume?.();
@@ -175,9 +184,27 @@ class Player extends EventTarget {
 
   async _playYt(videoId, autoplay, startAt, seq) {
     if (!videoId) throw new Error('No YouTube id');
+    // Background playback first: direct audio stream in a plain <audio> element.
+    try {
+      const s = await api.ytStream(videoId);
+      if (seq !== this._seq) return;
+      this._stopYt(); this.audio.pause();
+      this.backend = 'ytaudio';
+      this.via = this.via || 'YouTube Music';
+      this.ytAudio.src = s.url;
+      this.ytAudio.volume = settings.volume;
+      this.ytAudio.playbackRate = settings.speed;
+      if (startAt) this.ytAudio.currentTime = startAt;
+      if (autoplay) await this.ytAudio.play().catch((e) => { if (e.name !== 'AbortError') throw e; });
+      else { this.buffering = false; this.emit('state'); }
+      return;
+    } catch (e) {
+      if (seq !== this._seq) return;
+      // Stream unavailable: fall back to the official embedded player (no background play).
+    }
     const YT = await loadYt();
     if (seq !== this._seq) return;
-    this.audio.pause(); this.audio.removeAttribute('src'); this.audio.load();
+    this.audio.pause(); this.audio.removeAttribute('src'); this.audio.load(); this.ytAudio.pause();
     this.backend = 'yt';
     this.via = this.via || 'YouTube Music';
     if (!this.yt) {
@@ -229,13 +256,13 @@ class Player extends EventTarget {
   play() {
     if (!this.current) return;
     if (!this.backend) return this.load(true, this._resumeAt || 0);
-    if (this.backend === 'yt') this.yt?.playVideo(); else { this._ctx?.resume(); this.audio.play().catch(() => {}); }
+    if (this.backend === 'yt') this.yt?.playVideo(); else if (this.backend === 'ytaudio') this.ytAudio.play().catch(() => {}); else { this._ctx?.resume(); this.audio.play().catch(() => {}); }
   }
-  pause() { if (this.backend === 'yt') this.yt?.pauseVideo(); else this.audio.pause(); }
+  pause() { if (this.backend === 'yt') this.yt?.pauseVideo(); else if (this.backend === 'ytaudio') this.ytAudio.pause(); else this.audio.pause(); }
   toggle() { this.playing ? this.pause() : this.play(); }
   seek(sec) {
     sec = Math.max(0, Math.min(sec, this.duration || sec));
-    if (this.backend === 'yt') this.yt?.seekTo(sec, true); else if (this.backend === 'audio') this.audio.currentTime = sec;
+    if (this.backend === 'yt') this.yt?.seekTo(sec, true); else if (this.backend === 'ytaudio') this.ytAudio.currentTime = sec; else if (this.backend === 'audio') this.audio.currentTime = sec;
     else this._resumeAt = sec;
     this._tick();
   }
@@ -272,10 +299,10 @@ class Player extends EventTarget {
   // ---- settings applied live ---------------------------------------------------------------------------------------------
   setVolume(v) {
     v = Math.max(0, Math.min(1, v)); setSetting('volume', v);
-    this.audio.volume = v; this.yt?.setVolume?.(Math.round(v * 100));
+    this.audio.volume = v; this.ytAudio.volume = v; this.yt?.setVolume?.(Math.round(v * 100));
     this.emit('state');
   }
-  setSpeed(r) { setSetting('speed', r); this.audio.playbackRate = r; this.yt?.setPlaybackRate?.(r); this.emit('state'); }
+  setSpeed(r) { setSetting('speed', r); this.audio.playbackRate = r; this.ytAudio.playbackRate = r; this.yt?.setPlaybackRate?.(r); this.emit('state'); }
 
   // ---- sleep timer -----------------------------------------------------------------------------------------------------
   setSleep(minutes) {
@@ -285,7 +312,7 @@ class Player extends EventTarget {
     this.sleep = { until, timer: setInterval(() => {
       const left = until - Date.now();
       if (left <= 10000 && left > 0) { // fade out over the last 10 s
-        const f = left / 10000; this.audio.volume = settings.volume * f; this.yt?.setVolume?.(Math.round(settings.volume * 100 * f));
+        const f = left / 10000; this.audio.volume = settings.volume * f; this.ytAudio.volume = settings.volume * f; this.yt?.setVolume?.(Math.round(settings.volume * 100 * f));
       }
       if (left <= 0) { this.pause(); this.cancelSleep(); this.setVolume(settings.volume); this.emit('toast', 'Sleep timer: paused'); }
       this.emit('state');
@@ -296,10 +323,17 @@ class Player extends EventTarget {
 
   // ---- audio element + Web Audio EQ ---------------------------------------------------------------------------------------
   _wireAudio() {
+    const ya = this.ytAudio;
+    ya.addEventListener('playing', () => { if (this.backend === 'ytaudio') { this.playing = true; this.buffering = false; this._mediaState(); this.emit('state'); } });
+    ya.addEventListener('pause', () => { if (this.backend === 'ytaudio') { this.playing = false; this._mediaState(); this.emit('state'); } });
+    ya.addEventListener('waiting', () => { if (this.backend === 'ytaudio') { this.buffering = true; this.emit('state'); } });
+    ya.addEventListener('canplay', () => { if (this.backend === 'ytaudio') { this.buffering = false; this.emit('state'); } });
+    ya.addEventListener('timeupdate', () => { if (this.backend === 'ytaudio') this._tick(); });
+    ya.addEventListener('ended', () => { if (this.backend === 'ytaudio') this._ended(); });
     const a = this.audio;
     a.volume = settings.volume;
-    a.addEventListener('playing', () => { this.playing = true; this.buffering = false; this.emit('state'); });
-    a.addEventListener('pause', () => { this.playing = false; this.emit('state'); });
+    a.addEventListener('playing', () => { if (this.backend === 'audio') { this.playing = true; this.buffering = false; this._mediaState(); this.emit('state'); } });
+    a.addEventListener('pause', () => { if (this.backend === 'audio') { this.playing = false; this._mediaState(); this.emit('state'); } });
     a.addEventListener('waiting', () => { this.buffering = true; this.emit('state'); });
     a.addEventListener('canplay', () => { this.buffering = false; this.emit('state'); });
     a.addEventListener('timeupdate', () => this._tick());
@@ -360,6 +394,12 @@ class Player extends EventTarget {
     this.emit('time', pos);
     if ('mediaSession' in navigator && this.duration && navigator.mediaSession.setPositionState) {
       try { navigator.mediaSession.setPositionState({ duration: this.duration, position: Math.min(pos, this.duration), playbackRate: settings.speed }); } catch { /* not supported */ }
+    }
+  }
+
+  _mediaState() {
+    if ('mediaSession' in navigator) {
+      try { navigator.mediaSession.playbackState = this.playing ? 'playing' : 'paused'; } catch { /* unsupported */ }
     }
   }
 
