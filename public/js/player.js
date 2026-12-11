@@ -381,7 +381,7 @@ class Player extends EventTarget {
     this._lastTick = now;
     const pos = this.position;
     this._syncVideo();
-    if (this.current && this.playing && pos > 10 && this._counted !== this.current.id) { this._counted = this.current.id; addHistory(this.current); }
+    if (this.current && this.playing && pos > 3 && this._counted !== this.current.id) { this._counted = this.current.id; addHistory(this.current); }
     this.emit('time', pos);
     if ('mediaSession' in navigator && this.duration && navigator.mediaSession.setPositionState) {
       try { navigator.mediaSession.setPositionState({ duration: this.duration, position: Math.min(pos, this.duration), playbackRate: settings.speed }); } catch { /* not supported */ }
@@ -422,8 +422,10 @@ class Player extends EventTarget {
       const r = this._pickRendition();
       this.videoHeight = r.height; this._videoFor = t.id;
       el.src = r.url; el.muted = true; el.playsInline = true;
-      el.currentTime = this.position;
-      if (this.playing && !document.hidden) el.play().catch(() => {});
+      const kick = () => { try { el.currentTime = this.position; } catch {} if (this.playing && !document.hidden) el.play().catch(() => {}); };
+      el.addEventListener('loadedmetadata', kick, { once: true });
+      el.addEventListener('canplay', kick, { once: true });
+      kick();
       this.emit('video');
     } catch (e) {
       this.emit('toast', "This video can't play right now — song continues");
