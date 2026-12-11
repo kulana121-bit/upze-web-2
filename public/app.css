@@ -413,3 +413,25 @@ img { background: var(--surface-2, rgba(255,255,255,.06)); }
   .np-vscreen { border-radius: 16px; }
   .sv-switch { margin-bottom: 4px; }
 }
+
+/* ---- wave-1: downloads, stats, presets, visualizer, voice ---- */
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0}
+.stat-card{background:var(--s1);border:1px solid var(--hair);border-radius:var(--r20);padding:18px}
+.stat-card b{font-size:28px;display:block;letter-spacing:-.02em}
+.stat-card span{color:var(--text2);font-size:13px}
+.preset-row{display:flex;gap:10px;flex-wrap:wrap;padding:6px 0}
+.preset{width:104px;border:1px solid var(--hair);border-radius:var(--r16);padding:10px;background:var(--s1);text-align:left}
+.preset.on{outline:2px solid var(--accent)}
+.preset .sw{height:44px;border-radius:var(--r12);margin-bottom:8px;display:flex;align-items:flex-end;padding:6px}
+.preset .sw i{width:18px;height:18px;border-radius:50%;display:block}
+.preset small{color:var(--text2)}
+#np-viz{width:100%;height:72px;display:block;margin-top:10px;border-radius:var(--r16)}
+.viz-note{font-size:12px;color:var(--text3);text-align:center;margin-top:6px}
+.mic-live{color:var(--accent)!important;animation:micPulse 1s infinite}
+@keyframes micPulse{50%{transform:scale(1.15)}}
+.dl-bar{height:6px;background:var(--s3);border-radius:99px;overflow:hidden;margin-top:6px}
+.dl-bar i{display:block;height:100%;background:var(--accent);transition:width .2s}
+.drop-hint{outline:2px dashed var(--accent);outline-offset:-8px}
+.bars{display:flex;align-items:flex-end;gap:6px;height:90px;margin:12px 0}
+.bars div{flex:1;background:var(--accent-c);border-radius:6px 6px 0 0;min-height:4px;position:relative}
+.bars div span{position:absolute;bottom:-22px;left:0;right:0;text-align:center;font-size:11px;color:var(--text3)}
