@@ -1,14 +1,14 @@
 // "Aura" Now Playing (AuraPlayer.kt): drifting aura of the artwork's colours over a blurred wash, floating artwork
 // with a reflection, one glass control deck (title, thick seek bar, morphing play button, glass chips), and the panes
 // Lyrics / Up next / Related.
-import * as api from './api.js?v=15';
-import * as S from './store.js?v=15';
-import { icon } from './icons.js?v=15';
-import { player } from './player.js?v=15';
-import { $, esc, img, fmt, reg, trackRow, toast, menu, trackMenu, go, artColors, applyTheme, listOf } from './ui.js?v=15';
-import { dragReorder } from './views.js?v=15';
-import { Visualizer } from './playerfx.js?v=15';
-import { shareLyricsCard } from './extras.js?v=15';
+import * as api from './api.js?v=16';
+import * as S from './store.js?v=16';
+import { icon } from './icons.js?v=16';
+import { player } from './player.js?v=16';
+import { $, esc, img, fmt, reg, trackRow, toast, menu, trackMenu, go, artColors, applyTheme, listOf } from './ui.js?v=16';
+import { dragReorder } from './views.js?v=16';
+import { Visualizer } from './playerfx.js?v=16';
+import { shareLyricsCard } from './extras.js?v=16';
 
 let pane = 'lyrics';
 let lyr = null; let lyrFor = null; let lastUserScroll = 0;
@@ -222,6 +222,9 @@ function paintState() {
   sl.classList.toggle('on', !!player.sleep);
   sl.querySelector('span').textContent = player.sleep ? (player.sleep.end ? 'End of song' : `${Math.ceil((player.sleep.until - Date.now()) / 60000)} min`) : 'Sleep';
   $('#np-src').textContent = player.error ? player.error : player.via || '';
+  // Backend may only become 'audio' after the async stream resolves (paint ran
+  // before that) — repaint the visualizer on state changes so bars appear.
+  if (S.settings.visualizer && isOpen()) paintViz();
 }
 function paintTime(pos) {
   const d = player.duration;
