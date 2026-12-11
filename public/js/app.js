@@ -6,8 +6,10 @@ import * as V from './views.js';
 import * as NP from './nowplaying.js';
 import {
   $, esc, img, fmt, listOf, openItem, trackMenu, toast, prompt, confirmDialog, pickPlaylist, go, closeMenus,
-  applyTheme, artColors, resetRegistry, startRadio,
+  applyTheme, artColors, resetRegistry, startRadio, downloadAllFlow,
 } from './ui.js';
+import { localFilesToTracks } from './extras.js';
+import * as DL from './downloads.js';
 
 const TABS = [
   ['home', 'Home', '#/home'], ['explore', 'Explore', '#/explore'], ['search', 'Search', '#/search'],
@@ -21,6 +23,8 @@ function shell() {
     ${TABS.map(([ic, label, href]) => `<a class="nav" href="${href}" data-tab="${href}">${icon(ic)}<span>${label}</span></a>`).join('')}
     <div class="side-sec">Your music</div>
     <a class="side-pl" href="#/liked"><span class="iconbtn" style="width:36px;height:36px;background:var(--accent-c);border-radius:var(--r8)">${icon('favorite', true, 'sm')}</span><span>Liked songs</span></a>
+    <a class="side-pl" href="#/downloads"><span class="iconbtn" style="width:36px;height:36px;background:var(--s2);border-radius:var(--r8)">${icon('download', false, 'sm')}</span><span>Downloads</span></a>
+    <a class="side-pl" href="#/stats"><span class="iconbtn" style="width:36px;height:36px;background:var(--s2);border-radius:var(--r8)">${icon('leaderboard', false, 'sm')}</span><span>Your stats</span></a>
     <a class="side-pl" href="#/history"><span class="iconbtn" style="width:36px;height:36px;background:var(--s2);border-radius:var(--r8)">${icon('history', false, 'sm')}</span><span>History</span></a>
     <div id="side-pls"></div>
     <button class="side-pl" data-new-pl style="margin-top:4px"><span class="iconbtn" style="width:36px;height:36px;border:1px dashed var(--text3);border-radius:var(--r8)">${icon('add', false, 'sm')}</span><span>New playlist</span></button>
@@ -71,9 +75,11 @@ function route() {
     case 'explore': return V.explore();
     case 'search': return V.search(q.get('q') || '');
     case 'library': return V.library();
-    case 'settings': return V.settingsView();
+    case 'settings': return V.settingsView(parts[1] || '');
     case 'liked': return V.liked();
     case 'history': return V.history();
+    case 'downloads': return V.downloadsView();
+    case 'stats': return V.statsView();
     case 'playlist': return V.localPlaylist(parts[1]);
     case 'page': return V.page(decodeURIComponent(parts.slice(1).join('/')), q.get('title') || '');
     default: return V.home();
@@ -138,6 +144,7 @@ async function onClick(e) {
   }
   if ((x = t('[data-playall]'))) return player.playList(listOf(x.dataset.playall), 0, { context: { title: ctxTitle() } });
   if ((x = t('[data-shuffleall]'))) return player.playList(listOf(x.dataset.shuffleall), 0, { shuffle: true, context: { title: ctxTitle() } });
+  if ((x = t('[data-dlall]'))) return downloadAllFlow(listOf(x.dataset.dlall));
   if ((x = t('[data-queue-all]'))) { player.addToQueue(listOf(x.dataset.queueAll)); return toast('Added to queue'); }
   if ((x = t('[data-pl-add]'))) return pickPlaylist(listOf(x.dataset.plAdd));
   if (t('[data-back]')) return history.length > 1 ? history.back() : go('#/home');
@@ -173,6 +180,10 @@ function playlistExtra(listId, i) {
   if (m) {
     const p = S.getPlaylist(m[1]);
     if (p) return [{ icon: 'delete', label: 'Remove from this playlist', run: () => { p.tracks.splice(i, 1); S.savePlaylist(p); route(); } }];
+  }
+  if (location.hash.startsWith('#/downloads')) {
+    const tr = listOf(listId)[i];
+    return [{ icon: 'delete', label: 'Delete download', run: async () => { await DL.deleteDownload(tr.id); toast('Download deleted'); route(); } }];
   }
   if (location.hash.startsWith('#/liked')) return [];
   return [];
@@ -247,6 +258,19 @@ function start() {
     if (what === 'liked') paintLike();
   });
   window.addEventListener('hashchange', route);
+  // Drag & drop local audio files anywhere.
+  document.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); document.body.classList.add('drop-hint'); } });
+  document.addEventListener('dragleave', () => document.body.classList.remove('drop-hint'));
+  document.addEventListener('drop', async (e) => {
+    document.body.classList.remove('drop-hint');
+    const files = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith('audio/') || /\.(mp3|m4a|aac|ogg|opus|wav|flac)$/i.test(f.name));
+    if (!files.length) return;
+    e.preventDefault();
+    const tracks = await localFilesToTracks(files);
+    if (!tracks.length) return toast('No audio files found');
+    S.addLocal(tracks); toast(`${tracks.length} local file${tracks.length > 1 ? 's' : ''} added`);
+    player.playList(tracks, 0, { context: { title: 'Local files' } });
+  });
   paintTrack(); paintState(); paintTime(player._resumeAt || 0);
   route();
   // Installable app (PWA): service workers run on localhost and on https.
