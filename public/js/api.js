@@ -1,0 +1,225 @@
+// GitHub Pages edition: no local server, so the catalogue calls go browser-direct —
+// JioSaavn via a public CORS mirror, YouTube via a public Invidious instance.
+// Same return shapes as server.js /api/*, so the rest of the app is unchanged.
+// (The original server.js + lib/ are still in the repo for local use.)
+import { settings } from './store.js';
+
+const SAAVN = ['https://saavn.sumit.co/api', 'https://jiosaavn-api-privatecvc2.vercel.app'];
+const YT = ['https://yt.chocolatemoo53.com'];
+const dec = (s) => String(s ?? '').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'")
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
+async function getJson(url) {
+  const r = await fetch(url, { headers: { Accept: 'application/json' } });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+async function saavn(path) {
+  let err;
+  for (const b of SAAVN) { try { const d = await getJson(b + path); return d.data ?? d; } catch (e) { err = e; } }
+  throw err || new Error('JioSaavn unavailable');
+}
+async function invidious(path) {
+  let err;
+  for (const b of YT) { try { return await getJson(b + path); } catch (e) { err = e; } }
+  throw err || new Error('YouTube unavailable');
+}
+const bestImg = (image) => {
+  if (!Array.isArray(image)) return image || '';
+  const sorted = [...image].sort((a, b) => parseInt(b.quality) - parseInt(a.quality));
+  return sorted[0]?.url || '';
+};
+function jsTrack(s) {
+  if (!s?.id) return null;
+  const primary = s.artists?.primary || [];
+  return {
+    id: 'js:' + s.id, kind: 'song', src: 'js', title: dec(s.name),
+    artist: primary.map((a) => dec(a.name)).join(', '),
+    artists: primary.map((a) => ({ id: 'js:ar:' + a.id, name: dec(a.name) })),
+    album: dec(s.album?.name || ''), albumId: s.album?.id ? 'js:al:' + s.album.id : null,
+    duration: +s.duration || 0, art: bestImg(s.image), explicit: !!s.explicitContent,
+    year: s.year || '', hq: (s.downloadUrl || []).some((u) => String(u.quality).includes('320')),
+    urls: (s.downloadUrl || []).map((u) => ({ q: parseInt(u.quality) || 0, url: u.url })),
+  };
+}
+const jsColl = (kind, prefix) => (o) => o?.id ? {
+  id: prefix + o.id, kind, title: dec(o.name || o.title),
+  subtitle: dec(o.description || o.subtitle || (o.artists?.primary || []).map((a) => a.name).join(', ') || ''),
+  art: bestImg(o.image),
+} : null;
+function ytTrack(v) {
+  if (!v?.videoId) return null;
+  return {
+    id: 'yt:' + v.videoId, kind: 'song', src: 'yt', videoId: v.videoId,
+    title: dec(v.title), artist: dec(v.author || 'YouTube'),
+    artists: [{ id: null, name: dec(v.author || 'YouTube') }],
+    album: '', albumId: null, duration: v.lengthSeconds || 0,
+    art: 'https://i.ytimg.com/vi/' + v.videoId + '/hqdefault.jpg',
+  };
+}
+async function jsSearch(q) {
+  const [songs, albums, playlists, artists] = await Promise.allSettled([
+    saavn('/search/songs?query=' + encodeURIComponent(q) + '&limit=25'),
+    saavn('/search/albums?query=' + encodeURIComponent(q) + '&limit=8'),
+    saavn('/search/playlists?query=' + encodeURIComponent(q) + '&limit=8'),
+    saavn('/search/artists?query=' + encodeURIComponent(q) + '&limit=6'),
+  ]);
+  const pick = (r, fn) => r.status === 'fulfilled' ? (r.value.results || []).map(fn).filter(Boolean) : [];
+  return {
+    songs: pick(songs, jsTrack), albums: pick(albums, jsColl('album', 'js:al:')),
+    playlists: pick(playlists, jsColl('playlist', 'js:pl:')), artists: pick(artists, jsColl('artist', 'js:ar:')),
+  };
+}
+async function ytSearch(q) {
+  const d = await invidious('/api/v1/search?q=' + encodeURIComponent(q + ' song') + '&type=video');
+  const songs = (Array.isArray(d) ? d : []).filter((v) => v.lengthSeconds > 40 && v.lengthSeconds < 1200)
+    .map(ytTrack).filter(Boolean).slice(0, 20);
+  return { songs, albums: [], playlists: [], artists: [], videos: [], top: songs[0] || null };
+}
+export async function search(q, src) {
+  const [a, b] = await Promise.allSettled([
+    src === 'js' ? null : ytSearch(q),
+    src === 'yt' ? null : jsSearch(q),
+  ]);
+  const y = a.status === 'fulfilled' ? a.value : null;
+  const j = b.status === 'fulfilled' ? b.value : null;
+  if (!y && !j) throw new Error('Both sources failed. Check your internet connection.');
+  return { yt: y, js: j, errors: [a, b].filter((r) => r.status === 'rejected').map((r) => r.reason.message) };
+}
+export async function suggest(q) {
+  try {
+    const d = await saavn('/search/songs?query=' + encodeURIComponent(q) + '&limit=6');
+    return [...new Set((d.results || []).map((s) => dec(s.name)))].slice(0, 6);
+  } catch { return []; }
+}
+async function jsShelves() {
+  const defs = [
+    ['Trending in India', async () => { const d = await saavn('/playlists?id=47599074&limit=20'); return (d.songs || []).map(jsTrack); }],
+    ['New releases', async () => (await saavn('/search/songs?query=' + encodeURIComponent('new hindi songs') + '&limit=20')).results.map(jsTrack)],
+    ['Arijit Singh hits', async () => (await saavn('/search/songs?query=' + encodeURIComponent('arijit singh hits') + '&limit=20')).results.map(jsTrack)],
+    ['Top playlists', async () => (await saavn('/search/playlists?query=' + encodeURIComponent('trending hindi') + '&limit=12')).results.map(jsColl('playlist', 'js:pl:'))],
+  ];
+  const out = await Promise.allSettled(defs.map(async ([title, fn]) => ({ title, src: 'js', items: (await fn()).filter(Boolean) })));
+  return out.filter((r) => r.status === 'fulfilled' && r.value.items.length).map((r) => r.value);
+}
+async function ytShelves() {
+  const defs = [
+    ['Trending on YouTube', 'trending hindi songs'],
+    ['New Bollywood', 'new bollywood song'],
+    ['Romantic hits', 'romantic hindi songs'],
+  ];
+  const out = await Promise.allSettled(defs.map(async ([title, q]) => ({
+    title, src: 'yt', items: (await ytSearch(q)).songs,
+  })));
+  return out.filter((r) => r.status === 'fulfilled' && r.value.items.length).map((r) => r.value);
+}
+export async function home(src) {
+  return { shelves: src === 'js' ? await jsShelves() : await ytShelves() };
+}
+const MOODS = ['Romance', 'Party', 'Workout', 'Chill', 'Sad', 'Devotional', 'Punjabi', '90s', 'Lo-fi', 'Focus']
+  .map((t) => ({ id: 'yt:mood:' + encodeURIComponent(t), kind: 'mood', title: t, art: '' }));
+export async function explore() {
+  const [ex, ch, jh] = await Promise.allSettled([ytShelves(), ytSearch('top hindi songs 2026'), jsShelves()]);
+  return {
+    explore: { shelves: ex.status === 'fulfilled' ? ex.value : [], moods: MOODS },
+    charts: { shelves: ch.status === 'fulfilled' && ch.value.songs.length ? [{ title: 'Top songs', src: 'yt', items: ch.value.songs }] : [] },
+    saavn: { shelves: jh.status === 'fulfilled' ? jh.value : [] },
+  };
+}
+export async function page(id) {
+  if (id.startsWith('js:al:')) {
+    const d = await saavn('/albums?id=' + encodeURIComponent(id.slice(6)));
+    return { id, kind: 'album', title: dec(d.name), subtitle: dec((d.artists?.primary || []).map((a) => a.name).join(', ')),
+      art: bestImg(d.image), tracks: (d.songs || []).map(jsTrack).filter(Boolean), shelves: [] };
+  }
+  if (id.startsWith('js:pl:')) {
+    const d = await saavn('/playlists?id=' + encodeURIComponent(id.slice(6)) + '&limit=100');
+    return { id, kind: 'playlist', title: dec(d.name), subtitle: dec(d.description || ''),
+      art: bestImg(d.image), tracks: (d.songs || []).map(jsTrack).filter(Boolean), shelves: [] };
+  }
+  if (id.startsWith('js:ar:')) {
+    const aid = id.slice(6);
+    const [info, songs] = await Promise.allSettled([
+      saavn('/artists/' + encodeURIComponent(aid)),
+      saavn('/artists/' + encodeURIComponent(aid) + '/songs?page=0&sortBy=popularity&sortOrder=desc'),
+    ]);
+    const a = info.status === 'fulfilled' ? info.value : {};
+    const tracks = songs.status === 'fulfilled' ? (songs.value.songs || []).map(jsTrack).filter(Boolean) : [];
+    return { id, kind: 'artist', title: dec(a.name || tracks[0]?.artist || 'Artist'),
+      subtitle: a.followerCount ? Number(a.followerCount).toLocaleString('en-IN') + ' fans' : '',
+      art: bestImg(a.image) || tracks[0]?.art || '', tracks, shelves: [] };
+  }
+  if (id.startsWith('yt:mood:')) {
+    const mood = decodeURIComponent(id.slice(8));
+    const r = await ytSearch(mood + ' hindi songs');
+    return { id, kind: 'page', title: mood, subtitle: 'YouTube', art: r.songs[0]?.art || '', tracks: r.songs, shelves: [] };
+  }
+  if (id.startsWith('yt:FEmusic_')) {
+    const feed = id.includes('charts') ? await ytSearch('top hindi songs 2026')
+      : id.includes('new_releases') ? await ytSearch('new bollywood song')
+      : null;
+    if (feed) return { id, kind: 'page', title: '', subtitle: '', art: '', tracks: feed.songs, shelves: [] };
+    return { id, kind: 'page', title: 'Moods & genres', subtitle: '', art: '', tracks: [], shelves: [], moods: MOODS };
+  }
+  throw new Error('This page needs the local server version');
+}
+export async function related(id) {
+  if (id.startsWith('yt:')) {
+    const vid = id.slice(3);
+    try {
+      const d = await invidious('/api/v1/videos/' + vid);
+      const tracks = (d.recommendedVideos || []).map(ytTrack).filter(Boolean);
+      if (tracks.length) return { tracks, seed: null };
+    } catch { /* fall through */ }
+    const r = await ytSearch('hindi songs');
+    return { tracks: r.songs.filter((t) => t.videoId !== vid), seed: null };
+  }
+  if (id.startsWith('js:')) {
+    const d = await saavn('/songs/' + encodeURIComponent(id.slice(3)) + '/suggestions?limit=15').catch(() => null);
+    const list = Array.isArray(d) ? d : d?.results || [];
+    if (list.length) return { tracks: list.map(jsTrack).filter(Boolean) };
+    const r = await jsSearch('top hindi songs');
+    return { tracks: r.songs };
+  }
+  throw new Error('bad id');
+}
+export async function stream(id) {
+  if (!id.startsWith('js:')) throw new Error('bad id');
+  const d = await saavn('/songs?ids=' + encodeURIComponent(id.slice(3)));
+  const song = Array.isArray(d) ? d[0] : d?.[0];
+  const track = jsTrack(song);
+  if (!track?.urls?.length) throw new Error('No stream for this song');
+  const want = settings.quality === 'low' ? 96 : settings.quality === 'medium' ? 160 : 320;
+  const sorted = [...track.urls].sort((a, b) => a.q - b.q);
+  const pick = [...sorted].reverse().find((u) => u.q <= want) || sorted[0];
+  return { url: pick.url, kbps: pick.q, codec: 'AAC', track };
+}
+export async function match(t, to) {
+  const q = (t.title + ' ' + (t.artist || '').split(',')[0]).trim();
+  if (to === 'yt') { const r = await ytSearch(q); return { track: r.songs[0] || null }; }
+  const r = await jsSearch(q);
+  return { track: r.songs[0] || null };
+}
+
+/** Synced lyrics from LRCLIB (free, open, no key; it allows browser requests directly). */
+export async function lyrics(t) {
+  const clean = (s) => String(s || '').replace(/\s*[([].*?(official|video|audio|lyric|from|feat|ft\.).*?[)\]]/gi, '').trim();
+  const q = new URLSearchParams({ track_name: clean(t.title), artist_name: (t.artist || '').split(',')[0].trim() });
+  if (t.duration) q.set('duration', String(Math.round(t.duration)));
+  if (t.album) q.set('album_name', t.album);
+  const get = async (url) => { const r = await fetch(url); return r.ok ? r.json() : null; }; // no custom headers: a simple CORS request
+  let hit = await get('https://lrclib.net/api/get?' + q).catch(() => null);
+  if (!hit || (!hit.syncedLyrics && !hit.plainLyrics)) {
+    const list = await get(`https://lrclib.net/api/search?q=${encodeURIComponent(clean(t.title) + ' ' + (t.artist || '').split(',')[0])}`).catch(() => null);
+    hit = (list || []).find((x) => x.syncedLyrics) || (list || [])[0] || null;
+  }
+  if (!hit) return null;
+  if (hit.syncedLyrics) {
+    const lines = [];
+    for (const raw of hit.syncedLyrics.split('\n')) {
+      const m = raw.match(/^\[(\d+):(\d+(?:\.\d+)?)\](.*)$/);
+      if (m) lines.push({ t: Number(m[1]) * 60 + Number(m[2]), text: m[3].trim() || '♪' });
+    }
+    if (lines.length) return { synced: true, lines };
+  }
+  return hit.plainLyrics ? { synced: false, lines: hit.plainLyrics.split('\n').map((text) => ({ t: 0, text })) } : null;
+}
