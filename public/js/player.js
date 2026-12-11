@@ -6,6 +6,8 @@
 // Like the app's router (Routing.kt), a song that can't play on its source fails over to a match on the other one.
 import * as api from './api.js';
 import { settings, setSetting, addHistory, saveSession, loadSession, lean } from './store.js';
+import { downloadUrl } from './downloads.js';
+import { fetchSegments, segmentAt, fadeVolumes } from './playerfx.js';
 
 const EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const EQ_PRESETS = {
@@ -37,8 +39,10 @@ class Player extends EventTarget {
     // what gives background / screen-off playback.
     this.ytAudio = new Audio();
     this.ytAudio.preload = 'auto';
-    document.body?.append(this.audio, this.ytAudio);
-    this.audio.style.display = this.ytAudio.style.display = 'none';
+    this.spare = new Audio(); this.spare.preload = 'auto'; // crossfade-in / gapless deck
+    document.body?.append(this.audio, this.ytAudio, this.spare);
+    this.audio.style.display = this.ytAudio.style.display = this.spare.style.display = 'none';
+    this._sb = []; this._sbFor = null; this._sbSkipped = new Set(); this._xfade = null; this._xfadeFor = null; this._spareFor = null;
     this.videoMode = settings.videoSongMode === 'VIDEO';
     this.videoEl = null; this.videoRenditions = []; this.videoHeight = 0; this._videoFor = null;
     this.backend = null; // 'audio' | 'ytaudio'
@@ -50,7 +54,7 @@ class Player extends EventTarget {
       // Screen off / tab hidden: make sure the audio element + media session stay alive.
       if (document.hidden && this.playing) {
         this._media(); this._mediaState();
-        const el = this.backend === 'ytaudio' ? this.ytAudio : this.backend === 'audio' ? this.audio : null;
+        const el = this.backend ? this._el : null;
         if (el && el.paused && !el.ended) el.play().catch(() => {});
         this._ctx?.resume?.();
       }
@@ -61,17 +65,17 @@ class Player extends EventTarget {
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
   // ---- time ------------------------------------------------------------------------------------------------------------
+  get _el() { return this.backend === 'ytaudio' ? this.ytAudio : this.backend === 'spare' ? this.spare : this.audio; }
   get position() {
     if (!this.backend) return this._resumeAt || 0;
-    if (this.backend === 'ytaudio') return this.ytAudio.currentTime || 0;
-    return this.audio.currentTime || 0;
+    return this._el.currentTime || 0;
   }
   get duration() {
-    const d = this.backend === 'ytaudio' ? this.ytAudio.duration : this.audio.duration;
+    const d = this._el.duration;
     return Number.isFinite(d) && d > 0 ? d : this.current?.duration || 0;
   }
   get buffered() {
-    const el = this.backend === 'ytaudio' ? this.ytAudio : this.audio;
+    const el = this._el;
     const b = el.buffered; return b.length ? b.end(b.length - 1) : 0;
   }
 
@@ -131,10 +135,17 @@ class Player extends EventTarget {
   async load(autoplay = true, startAt = 0) {
     const t = this.current; if (!t) return;
     const seq = ++this._seq;
+    this._xfade?.cancel(); this._xfade = null; this._xfadeFor = null;
+    if (this.backend !== 'spare') this.spare.pause();
+    this._sb = []; this._sbFor = null; this._sbSkipped = new Set();
     this.error = null; this.buffering = true; this.via = null; this._counted = null;
     this.emit('track'); this.emit('state');
     try {
-      if (t.src === 'js') {
+      const offline = t.src === 'local' && t.localUrl ? t.localUrl : await downloadUrl(t.id).catch(() => null);
+      if (seq !== this._seq) return;
+      if (offline) { await this._playDirect(offline, autoplay, startAt, seq); this.via = t.src === 'local' ? 'Local file' : 'Downloaded · offline'; }
+      else if (t.src === 'local') throw new Error('Local file needs picking again after reload');
+      else if (t.src === 'js') {
         try { await this._playSaavn(t, autoplay, startAt, seq); } catch (e) {
           if (seq !== this._seq) return;
           const alt = await api.match(t, 'yt').then((r) => r.track).catch(() => null);
@@ -156,6 +167,7 @@ class Player extends EventTarget {
       // Skip on after a moment, like the app does for an unplayable queue item.
       setTimeout(() => { if (seq === this._seq && this.index < this.queue.length - 1) this.next(); }, 2500);
     }
+    this._loadSponsorBlock();
     this._media();
     this._persist();
     this._prepareNext();
@@ -169,16 +181,53 @@ class Player extends EventTarget {
       this._extend().catch(() => {}).finally(() => { this._extending = false; this._preloadNext(); });
     } else this._preloadNext();
   }
+  async _nextUrl(n) {
+    if (!n) return null;
+    if (n.src === 'local' && n.localUrl) return n.localUrl;
+    const dl = await downloadUrl(n.id).catch(() => null);
+    if (dl) return dl;
+    if (n.src === 'yt' && n.videoId) return (await api.ytStream(n.videoId).catch(() => null))?.url || null;
+    if (n.urls?.length) return [...n.urls].sort((a, b) => b.q - a.q)[0].url;
+    if (n.src === 'js') return (await api.stream(n.id).catch(() => null))?.url || null;
+    return null;
+  }
   _preloadNext() {
     const n = this.queue[this.index + 1];
-    if (!n) return;
-    if (n.src === 'yt' && n.videoId) { api.ytStream(n.videoId).catch(() => {}); return; }
-    const url = n.urls?.length ? [...n.urls].sort((a, b) => b.q - a.q)[0].url : null;
-    if (url && this._preloaded !== url) {
-      this._preloaded = url;
-      if (!this._pre) { this._pre = new Audio(); this._pre.preload = 'auto'; this._pre.muted = true; }
-      this._pre.src = url; // browser buffers the start; next tap plays instantly
-    }
+    if (!n || this.backend === 'spare' || this._xfade) return;
+    if (this._spareFor === n.id) return;
+    this._nextUrl(n).then((url) => {
+      if (!url || this.queue[this.index + 1]?.id !== n.id || this._xfade) return;
+      this._spareFor = n.id; this.spare.src = url; this.spare.load();
+    }).catch(() => {});
+  }
+  /** Adopt the preloaded spare deck as the player for queue[index] (gapless / crossfade-in). */
+  _adoptSpare() {
+    this.audio.pause(); this.ytAudio.pause();
+    this.backend = 'spare'; this._spareFor = null; this._counted = null;
+    this.spare.playbackRate = settings.speed;
+    this.via = this.current?.src === 'local' ? 'Local file' : this.current?.src === 'yt' ? 'YouTube Music' : 'JioSaavn';
+    this.emit('track'); this.emit('state'); this._loadSponsorBlock(); this._media(); this._persist(); this._prepareNext();
+    if (this.videoMode) this._loadVideo();
+  }
+  _maybeCrossfade() {
+    const xf = Number(settings.crossfade) || 0;
+    if (!xf || !this.playing || this._xfade || this.repeat === 'one' || this.backend === 'spare') return;
+    const d = this.duration; const remain = d - this.position;
+    const n = this.queue[this.index + 1];
+    if (!n || !d || d < xf * 3 || remain > xf || remain <= 0.2 || this._xfadeFor === this.current.id) return;
+    if (this._spareFor !== n.id || !this.spare.src) { this._preloadNext(); return; }
+    this._xfadeFor = this.current.id;
+    const outEl = this._el; const outIndex = this.index;
+    this.spare.volume = 0; this.spare.currentTime = 0;
+    this.spare.play().then(() => {
+      this._xfade = fadeVolumes(outEl, this.spare, Math.max(0.5, remain), { targetOut: 0, targetIn: settings.volume });
+      this._xfade.promise.then(({ completed }) => {
+        this._xfade = null;
+        if (!completed || this.index !== outIndex) return;
+        this.index++; this.emit('queue'); this._adoptSpare();
+        outEl.volume = settings.volume;
+      });
+    }).catch(() => { this._xfadeFor = null; });
   }
 
   async _playSaavn(t, autoplay, startAt, seq) {
@@ -235,20 +284,43 @@ class Player extends EventTarget {
     throw new Error("Couldn't play this song");
   }
 
+  async _playDirect(url, autoplay, startAt, seq) {
+    this.ytAudio.pause(); this.spare.pause();
+    this.backend = 'audio'; this._graph(); this._ctx?.resume?.();
+    this.audio.volume = settings.volume;
+    this.audio.src = url; this.audio.playbackRate = settings.speed;
+    if (startAt) this.audio.currentTime = startAt;
+    if (autoplay) await this.audio.play().catch((e) => { if (e.name !== 'AbortError') throw e; });
+    else { this.buffering = false; this.emit('state'); }
+  }
+  _loadSponsorBlock() {
+    const t = this.current;
+    if (!settings.sponsorBlock || !t?.videoId || this._sbFor === t.id) return;
+    this._sbFor = t.id;
+    fetchSegments(t.videoId).then((segs) => { if (this.current?.id === t.id) this._sb = segs; }).catch(() => {});
+  }
+  getAnalyser() {
+    if (this.backend !== 'audio') return null;
+    this._graph();
+    return this.analyser || null;
+  }
+
   play() {
     if (!this.current) return;
     if (!this.backend) return this.load(true, this._resumeAt || 0);
-    if (this.backend === 'ytaudio') this.ytAudio.play().catch(() => {}); else { this._ctx?.resume(); this.audio.play().catch(() => {}); }
+    if (this.backend === 'audio') this._ctx?.resume();
+    this._el.play().catch(() => {});
     if (this.videoMode && this.videoEl?.src && !document.hidden) { this.videoEl.currentTime = this.position; this.videoEl.play().catch(() => {}); }
   }
   pause() {
-    if (this.backend === 'ytaudio') this.ytAudio.pause(); else this.audio.pause();
+    this._el.pause();
+    if (this._xfade) { /* outgoing deck also pauses */ this.audio.pause(); this.ytAudio.pause(); }
     if (this.videoEl && !this.videoEl.paused) this.videoEl.pause(); // picture stops with the song
   }
   toggle() { this.playing ? this.pause() : this.play(); }
   seek(sec) {
     sec = Math.max(0, Math.min(sec, this.duration || sec));
-    if (this.backend === 'ytaudio') this.ytAudio.currentTime = sec; else if (this.backend === 'audio') this.audio.currentTime = sec;
+    if (this.backend) this._el.currentTime = sec;
     else this._resumeAt = sec;
     this._tick();
   }
@@ -280,16 +352,24 @@ class Player extends EventTarget {
 
   _ended() {
     if (this.sleep?.end) { this.cancelSleep(); this.pause(); this.emit('toast', 'Sleep timer: paused'); return; }
+    if (this._xfade) return; // crossfade completion advances the queue
+    const n = this.queue[this.index + 1];
+    if (settings.gapless && !(Number(settings.crossfade) > 0) && n && this.repeat !== 'one' && this.backend !== 'spare' && this._spareFor === n.id && this.spare.readyState >= 2) {
+      this.index++; this.emit('queue');
+      this.spare.volume = settings.volume; this.spare.currentTime = 0;
+      this._adoptSpare(); this.spare.play().catch(() => this.load(true));
+      return;
+    }
     this.next(true);
   }
 
   // ---- settings applied live ---------------------------------------------------------------------------------------------
   setVolume(v) {
     v = Math.max(0, Math.min(1, v)); setSetting('volume', v);
-    this.audio.volume = v; this.ytAudio.volume = v;
+    this.audio.volume = v; this.ytAudio.volume = v; if (!this._xfade) this.spare.volume = v;
     this.emit('state');
   }
-  setSpeed(r) { setSetting('speed', r); this.audio.playbackRate = r; this.ytAudio.playbackRate = r; this.emit('state'); }
+  setSpeed(r) { setSetting('speed', r); this.audio.playbackRate = r; this.ytAudio.playbackRate = r; this.spare.playbackRate = r; this.emit('state'); }
 
   // ---- sleep timer -----------------------------------------------------------------------------------------------------
   setSleep(minutes) {
@@ -317,6 +397,13 @@ class Player extends EventTarget {
     ya.addEventListener('canplay', () => { if (this.backend === 'ytaudio') { this.buffering = false; this.emit('state'); } });
     ya.addEventListener('timeupdate', () => { if (this.backend === 'ytaudio') this._tick(); });
     ya.addEventListener('ended', () => { if (this.backend === 'ytaudio') this._ended(); });
+    const sp = this.spare;
+    sp.addEventListener('playing', () => { if (this.backend === 'spare') { this.playing = true; this.buffering = false; this._mediaState(); this.emit('state'); } });
+    sp.addEventListener('pause', () => { if (this.backend === 'spare' && !this._xfade) { this.playing = false; this.videoEl?.pause(); this._mediaState(); this.emit('state'); } });
+    sp.addEventListener('waiting', () => { if (this.backend === 'spare') { this.buffering = true; this.emit('state'); } });
+    sp.addEventListener('canplay', () => { if (this.backend === 'spare') { this.buffering = false; this.emit('state'); } });
+    sp.addEventListener('timeupdate', () => { if (this.backend === 'spare') this._tick(); });
+    sp.addEventListener('ended', () => { if (this.backend === 'spare') this._ended(); });
     const a = this.audio;
     a.volume = settings.volume;
     a.addEventListener('playing', () => { if (this.backend === 'audio') { this.playing = true; this.buffering = false; this._mediaState(); this.emit('state'); } });
@@ -337,7 +424,7 @@ class Player extends EventTarget {
   }
 
   _graph() {
-    if (this._ctx || !(settings.eqOn || settings.normalize || settings.bass)) return;
+    if (this._ctx || !(settings.eqOn || settings.normalize || settings.bass || settings.visualizer)) return;
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       const src = ctx.createMediaElementSource(this.audio);
@@ -349,10 +436,11 @@ class Player extends EventTarget {
       });
       this.bassNode = ctx.createBiquadFilter(); this.bassNode.type = 'lowshelf'; this.bassNode.frequency.value = 90;
       this.comp = ctx.createDynamicsCompressor();
+      this.analyser = ctx.createAnalyser(); this.analyser.fftSize = 256; this.analyser.smoothingTimeConstant = 0.75;
       let node = src.connect(this.pre);
       for (const b of this.bands) node = node.connect(b);
       node = node.connect(this.bassNode);
-      this.compIn = node;
+      this.compIn = node; node.connect(this.analyser); // visualizer tap (not to destination)
       this._ctx = ctx;
       this.applyEq();
     } catch { this._ctx = null; }
@@ -360,7 +448,7 @@ class Player extends EventTarget {
 
   /** EQ / bass / volume levelling (JioSaavn audio). */
   applyEq() {
-    if (!this._ctx) { if (settings.eqOn || settings.normalize || settings.bass) { this._graph(); } return; }
+    if (!this._ctx) { if (settings.eqOn || settings.normalize || settings.bass || settings.visualizer) { this._graph(); } return; }
     const on = settings.eqOn;
     // Auto headroom: lower the preamp by the biggest boost so boosted bands don't clip (as the app's preamp does).
     const maxBoost = on ? Math.max(0, ...settings.eq, settings.bass) : Math.max(0, settings.bass);
@@ -379,7 +467,17 @@ class Player extends EventTarget {
     const now = performance.now();
     if (now - (this._lastTick || 0) < 200) return;
     this._lastTick = now;
-    const pos = this.position;
+    let pos = this.position;
+    if (this.playing && this._sb.length) {
+      const seg = segmentAt(this._sb, pos);
+      if (seg && !this._sbSkipped.has(seg.start)) {
+        this._sbSkipped.add(seg.start);
+        this.seek(Math.min(seg.end + 0.05, this.duration || seg.end));
+        this.emit('toast', `SponsorBlock: skipped ${seg.category.replace('_', ' ')}`);
+        pos = this.position;
+      }
+    }
+    this._maybeCrossfade();
     this._syncVideo();
     if (this.current && this.playing && pos > 3 && this._counted !== this.current.id) { this._counted = this.current.id; addHistory(this.current); }
     this.emit('time', pos);
