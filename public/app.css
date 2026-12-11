@@ -246,10 +246,6 @@ input[type=range].slim::-moz-range-thumb { width: 14px; height: 14px; border: 0;
 .playing-now .np-art img { animation: breathe 6s ease-in-out infinite; }
 @keyframes breathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.018); } }
 .np-art .refl { position: absolute; left: 6%; right: 6%; top: 100%; height: 22%; background-size: cover; background-position: bottom; transform: scaleY(-1); opacity: .18; filter: blur(6px); border-radius: var(--r28); -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,.9), transparent); mask-image: linear-gradient(to bottom, rgba(0,0,0,.9), transparent); }
-#ytbox { position: absolute; inset: 0; border-radius: var(--r28); overflow: hidden; background: #000; opacity: 0; pointer-events: none; transition: opacity .3s; }
-#ytbox iframe { width: 100%; height: 100%; border: 0; }
-.video-on #ytbox { opacity: 1; pointer-events: auto; }
-.video-on .np-art { aspect-ratio: 16 / 9; width: min(100%, 860px); }
 .deck { width: min(560px, 100%); padding: 22px 24px 18px; border-radius: var(--r28); background: var(--glass); border: 1px solid var(--glass-b); backdrop-filter: blur(28px) saturate(1.3); -webkit-backdrop-filter: blur(28px) saturate(1.3); }
 .deck-t { display: flex; align-items: center; gap: 12px; }
 .deck-t .meta { flex: 1; min-width: 0; }
