@@ -239,8 +239,12 @@ class Player extends EventTarget {
     if (!this.current) return;
     if (!this.backend) return this.load(true, this._resumeAt || 0);
     if (this.backend === 'ytaudio') this.ytAudio.play().catch(() => {}); else { this._ctx?.resume(); this.audio.play().catch(() => {}); }
+    if (this.videoMode && this.videoEl?.src && !document.hidden) { this.videoEl.currentTime = this.position; this.videoEl.play().catch(() => {}); }
   }
-  pause() { if (this.backend === 'ytaudio') this.ytAudio.pause(); else this.audio.pause(); }
+  pause() {
+    if (this.backend === 'ytaudio') this.ytAudio.pause(); else this.audio.pause();
+    if (this.videoEl && !this.videoEl.paused) this.videoEl.pause(); // picture stops with the song
+  }
   toggle() { this.playing ? this.pause() : this.play(); }
   seek(sec) {
     sec = Math.max(0, Math.min(sec, this.duration || sec));
@@ -308,7 +312,7 @@ class Player extends EventTarget {
   _wireAudio() {
     const ya = this.ytAudio;
     ya.addEventListener('playing', () => { if (this.backend === 'ytaudio') { this.playing = true; this.buffering = false; this._mediaState(); this.emit('state'); } });
-    ya.addEventListener('pause', () => { if (this.backend === 'ytaudio') { this.playing = false; this._mediaState(); this.emit('state'); } });
+    ya.addEventListener('pause', () => { if (this.backend === 'ytaudio') { this.playing = false; this.videoEl?.pause(); this._mediaState(); this.emit('state'); } });
     ya.addEventListener('waiting', () => { if (this.backend === 'ytaudio') { this.buffering = true; this.emit('state'); } });
     ya.addEventListener('canplay', () => { if (this.backend === 'ytaudio') { this.buffering = false; this.emit('state'); } });
     ya.addEventListener('timeupdate', () => { if (this.backend === 'ytaudio') this._tick(); });
@@ -316,7 +320,7 @@ class Player extends EventTarget {
     const a = this.audio;
     a.volume = settings.volume;
     a.addEventListener('playing', () => { if (this.backend === 'audio') { this.playing = true; this.buffering = false; this._mediaState(); this.emit('state'); } });
-    a.addEventListener('pause', () => { if (this.backend === 'audio') { this.playing = false; this._mediaState(); this.emit('state'); } });
+    a.addEventListener('pause', () => { if (this.backend === 'audio') { this.playing = false; this.videoEl?.pause(); this._mediaState(); this.emit('state'); } });
     a.addEventListener('waiting', () => { this.buffering = true; this.emit('state'); });
     a.addEventListener('canplay', () => { this.buffering = false; this.emit('state'); });
     a.addEventListener('timeupdate', () => this._tick());
