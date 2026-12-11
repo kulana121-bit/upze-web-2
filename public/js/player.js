@@ -354,7 +354,7 @@ class Player extends EventTarget {
     } catch { this._ctx = null; }
   }
 
-  /** EQ / bass / volume levelling (JioSaavn audio; YouTube's embedded player can't be processed). */
+  /** EQ / bass / volume levelling (JioSaavn audio). */
   applyEq() {
     if (!this._ctx) { if (settings.eqOn || settings.normalize || settings.bass) { this._graph(); } return; }
     const on = settings.eqOn;
