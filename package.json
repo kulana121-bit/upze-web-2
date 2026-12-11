@@ -1,0 +1,10 @@
+{
+  "name": "upze-web",
+  "version": "1.0.0",
+  "description": "UpZe music for the browser: YouTube Music + JioSaavn",
+  "main": "server.js",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "engines": { "node": ">=18" },
+  "scripts": { "start": "node server.js" }
+}
