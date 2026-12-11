@@ -1,9 +1,9 @@
 // Small UI toolkit: escaping, rows and cards, menus, dialogs, toast, and the artwork-driven colour scheme.
-import { icon } from './icons.js';
-import { player } from './player.js';
-import * as S from './store.js';
-import * as DL from './downloads.js';
-import { shareTrack, THEME_PRESETS } from './extras.js';
+import { icon } from './icons.js?v=15';
+import { player } from './player.js?v=15';
+import * as S from './store.js?v=15';
+import * as DL from './downloads.js?v=15';
+import { shareTrack, THEME_PRESETS } from './extras.js?v=15';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -136,7 +136,7 @@ export function trackMenu(anchor, t, extra = []) {
 }
 
 export async function startRadio(t) {
-  const { related } = await import('./api.js');
+  const { related } = await import('./api.js?v=15');
   toast('Starting radio…');
   try {
     const r = await related(t.id);
@@ -153,15 +153,15 @@ export async function downloadFlow(t) {
     const onProgress = (f) => { const pc = Math.round((typeof f === 'number' ? f : f?.ratio ?? f?.fraction ?? 0) * 100); if (pc >= last + 25 && pc < 100) { last = pc; toast(`Downloading ${t.title}… ${pc}%`); } };
     if (t.src === 'js') {
       let track = t;
-      if (!t.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js'); const st = await stream(t.id); track = { ...t, urls: [{ q: st.kbps || 320, url: st.url }] }; }
+      if (!t.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js?v=15'); const st = await stream(t.id); track = { ...t, urls: [{ q: st.kbps || 320, url: st.url }] }; }
       await DL.downloadTrack(track, { onProgress });
     } else if (t.src === 'local') { toast('Local file is already on this device'); return false; }
     else {
-      const { match } = await import('./api.js');
+      const { match } = await import('./api.js?v=15');
       const alt = await match(t, 'js').then((r) => r.track).catch(() => null);
       if (!alt) { toast("Couldn't download: no JioSaavn match for this YouTube song"); return false; }
       let track = alt;
-      if (!alt.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js'); const st = await stream(alt.id); track = { ...alt, urls: [{ q: st.kbps || 320, url: st.url }] }; }
+      if (!alt.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js?v=15'); const st = await stream(alt.id); track = { ...alt, urls: [{ q: st.kbps || 320, url: st.url }] }; }
       await DL.downloadTrack({ ...track, id: t.id, title: t.title, artist: t.artist, artists: t.artists, art: t.art, videoId: t.videoId, src: t.src, kind: t.kind }, { onProgress });
     }
     toast(`Downloaded ${t.title}`);
