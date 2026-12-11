@@ -432,7 +432,7 @@ export function settingsView() {
       <span class="kbd">↑</span><span class="kbd">↓</span> volume · <span class="kbd">L</span> like · <span class="kbd">S</span> shuffle · <span class="kbd">R</span> repeat · <span class="kbd">M</span> mute · <span class="kbd">F</span> full player · <span class="kbd">/</span> search</span></div></div>
   </div>
   <div class="set-group"><h3>About</h3>
-    <div class="set"><img src="icons/icon-64.png" alt="" style="width:40px;height:40px;border-radius:var(--r12)"><div class="lbl"><b>UpZe Web 1.0</b><span>The UpZe music app for your browser. Sources: YouTube Music (official embedded player) and JioSaavn. Lyrics: LRCLIB.</span></div></div>
+    <div class="set"><img src="icons/icon-64.png" alt="" style="width:40px;height:40px;border-radius:var(--r12)"><div class="lbl"><b>UpZe Web 1.0</b><span>The UpZe music app for your browser. Sources: YouTube Music and JioSaavn, both with background playback. Lyrics: LRCLIB.</span></div></div>
   </div>`;
   wireSettings();
 }
