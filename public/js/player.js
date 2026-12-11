@@ -163,12 +163,39 @@ class Player extends EventTarget {
     }
     this._media();
     this._persist();
+    this._prepareNext();
+  }
+
+  /** Infinite play + fast next: top the queue up BEFORE it runs out, and warm the next stream. */
+  _prepareNext() {
+    if (settings.infinite && this.queue.length - 1 - this.index <= 2 && !this._extending) {
+      this._extending = true;
+      this._extend().catch(() => {}).finally(() => { this._extending = false; this._preloadNext(); });
+    } else this._preloadNext();
+  }
+  _preloadNext() {
+    const n = this.queue[this.index + 1];
+    if (!n) return;
+    if (n.src === 'yt' && n.videoId) { api.ytStream(n.videoId).catch(() => {}); return; }
+    const url = n.urls?.length ? [...n.urls].sort((a, b) => b.q - a.q)[0].url : null;
+    if (url && this._preloaded !== url) {
+      this._preloaded = url;
+      if (!this._pre) { this._pre = new Audio(); this._pre.preload = 'auto'; this._pre.muted = true; }
+      this._pre.src = url; // browser buffers the start; next tap plays instantly
+    }
   }
 
   async _playSaavn(t, autoplay, startAt, seq) {
     const id = t.id.startsWith('js:') ? t.id : null;
     if (!id) throw new Error('No JioSaavn id');
-    const s = await api.stream(id);
+    // Fast path: search/home tracks already carry their stream URLs — no extra API call.
+    let s = null;
+    if (t.urls?.length) {
+      const want = settings.quality === 'low' ? 96 : settings.quality === 'medium' ? 160 : 320;
+      const sorted = [...t.urls].sort((a, b) => a.q - b.q);
+      const pick = [...sorted].reverse().find((u) => u.q <= want) || sorted[0];
+      s = { url: pick.url, kbps: pick.q };
+    } else s = await api.stream(id);
     if (seq !== this._seq) return;
     this._stopYt(); this.ytAudio.pause();
     this.backend = 'audio';
@@ -285,7 +312,8 @@ class Player extends EventTarget {
     try {
       const r = await api.related(last.id);
       const seen = new Set(this.queue.slice(-60).map((t) => t.id));
-      const fresh = (r.tracks || []).filter((t) => !seen.has(t.id) && (t.duration || 0) < 900).slice(0, 15);
+      let fresh = (r.tracks || []).filter((t) => !seen.has(t.id) && (t.duration || 0) < 900).slice(0, 15);
+      if (!fresh.length) fresh = (r.tracks || []).filter((t) => t.id !== last.id && (t.duration || 0) < 900).slice(0, 15);
       if (!fresh.length) return false;
       this.queue.push(...fresh.map(lean)); this.emit('queue'); return true;
     } catch { return false; }
@@ -389,6 +417,9 @@ class Player extends EventTarget {
 
   // ---- ticks, media session, persistence ----------------------------------------------------------------------------------
   _tick() {
+    const now = performance.now();
+    if (now - (this._lastTick || 0) < 200) return;
+    this._lastTick = now;
     const pos = this.position;
     if (this.current && this.playing && pos > 10 && this._counted !== this.current.id) { this._counted = this.current.id; addHistory(this.current); }
     this.emit('time', pos);
