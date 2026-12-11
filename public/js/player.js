@@ -187,7 +187,7 @@ class Player extends EventTarget {
     const dl = await downloadUrl(n.id).catch(() => null);
     if (dl) return dl;
     if (n.src === 'yt' && n.videoId) return (await api.ytStream(n.videoId).catch(() => null))?.url || null;
-    if (n.urls?.length) return [...n.urls].sort((a, b) => b.q - a.q)[0].url;
+    if (n.urls?.some((u) => u?.url)) return [...n.urls].filter((u) => u?.url).sort((a, b) => b.q - a.q)[0].url;
     if (n.src === 'js') return (await api.stream(n.id).catch(() => null))?.url || null;
     return null;
   }
@@ -235,9 +235,9 @@ class Player extends EventTarget {
     if (!id) throw new Error('No JioSaavn id');
     // Fast path: search/home tracks already carry their stream URLs — no extra API call.
     let s = null;
-    if (t.urls?.length) {
+    if (t.urls?.some((u) => u?.url)) {
       const want = settings.quality === 'low' ? 96 : settings.quality === 'medium' ? 160 : 320;
-      const sorted = [...t.urls].sort((a, b) => a.q - b.q);
+      const sorted = t.urls.filter((u) => u?.url).sort((a, b) => a.q - b.q);
       const pick = [...sorted].reverse().find((u) => u.q <= want) || sorted[0];
       s = { url: pick.url, kbps: pick.q };
     } else s = await api.stream(id);
