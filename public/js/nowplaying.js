@@ -1,14 +1,14 @@
 // "Aura" Now Playing (AuraPlayer.kt): drifting aura of the artwork's colours over a blurred wash, floating artwork
 // with a reflection, one glass control deck (title, thick seek bar, morphing play button, glass chips), and the panes
 // Lyrics / Up next / Related.
-import * as api from './api.js';
-import * as S from './store.js';
-import { icon } from './icons.js';
-import { player } from './player.js';
-import { $, esc, img, fmt, reg, trackRow, toast, menu, trackMenu, go, artColors, applyTheme, listOf } from './ui.js';
-import { dragReorder } from './views.js';
-import { Visualizer } from './playerfx.js';
-import { shareLyricsCard } from './extras.js';
+import * as api from './api.js?v=15';
+import * as S from './store.js?v=15';
+import { icon } from './icons.js?v=15';
+import { player } from './player.js?v=15';
+import { $, esc, img, fmt, reg, trackRow, toast, menu, trackMenu, go, artColors, applyTheme, listOf } from './ui.js?v=15';
+import { dragReorder } from './views.js?v=15';
+import { Visualizer } from './playerfx.js?v=15';
+import { shareLyricsCard } from './extras.js?v=15';
 
 let pane = 'lyrics';
 let lyr = null; let lyrFor = null; let lastUserScroll = 0;
