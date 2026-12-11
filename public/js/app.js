@@ -251,7 +251,12 @@ function start() {
   route();
   // Installable app (PWA): service workers run on localhost and on https.
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || /^(localhost|127\.)/.test(location.hostname))) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
+    let swReloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (swReloaded || sessionStorage.getItem('upze2-sw')) return;
+      swReloaded = true; sessionStorage.setItem('upze2-sw', '1'); location.reload();
+    });
   }
 }
 
