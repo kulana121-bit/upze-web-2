@@ -2,14 +2,14 @@
 // no drifting orbs), the floating cover that breathes while playing, a lyrics capsule, a slim seek bar that swells when
 // touched, the morphing play button with Shuffle / Repeat toggles, and the Lyrics · Up next · Related · Tools chips.
 // A pane (Up next, Lyrics, Related, Credits) replaces the cover with a mini header + pane card + pane switcher.
-import * as api from './api.js?v=19';
-import * as S from './store.js?v=19';
-import { icon } from './icons.js?v=19';
-import { player } from './player.js?v=19';
-import { $, esc, img, imgBig, fmt, reg, trackRow, toast, menu, trackMenu, go, artColors, applyTheme, listOf, prompt } from './ui.js?v=19';
-import { dragReorder } from './views.js?v=19';
-import { Visualizer } from './playerfx.js?v=19';
-import { shareLyricsCard } from './extras.js?v=19';
+import * as api from './api.js?v=20';
+import * as S from './store.js?v=20';
+import { icon } from './icons.js?v=20';
+import { player } from './player.js?v=20';
+import { $, esc, img, imgBig, fmt, reg, trackRow, toast, menu, trackMenu, go, artColors, applyTheme, listOf, prompt } from './ui.js?v=20';
+import { dragReorder } from './views.js?v=20';
+import { Visualizer } from './playerfx.js?v=20';
+import { shareLyricsCard } from './extras.js?v=20';
 
 const PANES = [['queue', 'queue_music', 'Up next'], ['lyrics', 'lyrics', 'Lyrics'], ['related', 'explore', 'Related'], ['credits', 'info', 'Credits']];
 let pane = null; // null = the cover + deck
@@ -94,7 +94,7 @@ export function mountNowPlaying() {
     if (b.dataset.pane) return setPane(pane === b.dataset.pane && b.closest('.ptabs') ? null : b.dataset.pane);
     if (b.matches('[data-clear-queue]')) return player.clearUpcoming();
     if (b.matches('[data-save-queue]')) return saveQueueAsPlaylist();
-    if (b.matches('[data-queues]')) return import('./home.js?v=19').then((h) => h.queuesDialog());
+    if (b.matches('[data-queues]')) return import('./home.js?v=20').then((h) => h.queuesDialog());
     if (b.matches('[data-artist]')) { close(); go('#/page/' + encodeURIComponent(b.dataset.artist)); }
   });
   $('#np-by').addEventListener('click', (e) => { const a = e.target.closest('[data-artist]'); if (a) { close(); go('#/page/' + encodeURIComponent(a.dataset.artist)); } });

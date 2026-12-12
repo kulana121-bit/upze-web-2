@@ -1,9 +1,9 @@
 // Small UI toolkit: escaping, rows and cards, menus, dialogs, toast, and the artwork-driven colour scheme.
-import { icon } from './icons.js?v=19';
-import { player } from './player.js?v=19';
-import * as S from './store.js?v=19';
-import * as DL from './downloads.js?v=19';
-import { shareTrack, THEME_PRESETS } from './extras.js?v=19';
+import { icon } from './icons.js?v=20';
+import { player } from './player.js?v=20';
+import * as S from './store.js?v=20';
+import * as DL from './downloads.js?v=20';
+import { shareTrack, THEME_PRESETS } from './extras.js?v=20';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -14,9 +14,13 @@ export const fmt = (sec) => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 };
 export const go = (hash) => { if (location.hash !== hash) location.hash = hash; };
-const PLACEHOLDER = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#26262C"/></svg>');
-export const img = (u) => esc((u || PLACEHOLDER).replace('500x500', '150x150').replace('hqdefault', 'mqdefault'));
-export const imgBig = (u) => esc(u || PLACEHOLDER);
+// Artwork fallback: a proper music-note tile, not a blank dark square. Old saved
+// songs can carry empty/dead art URLs, so img() validates and app.js swaps any
+// image that fails to load over to this tile.
+export const PLACEHOLDER = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3A3A46"/><stop offset="1" stop-color="#1D1D24"/></linearGradient></defs><rect width="100" height="100" fill="url(#g)"/><text x="50" y="66" font-size="44" text-anchor="middle" fill="#8E8EA3">&#9835;</text></svg>');
+const validArt = (u) => (typeof u === 'string' && /^(https?:|data:image)/.test(u.trim()) ? u.trim() : '');
+export const img = (u) => esc((validArt(u) || PLACEHOLDER).replace('500x500', '150x150').replace('hqdefault', 'mqdefault'));
+export const imgBig = (u) => esc(validArt(u) || PLACEHOLDER);
 
 // ---- registries: rows/cards refer to the arrays they came from, so clicks need no lookups ----------------------------------
 let lists = {}; let n = 0;
@@ -166,7 +170,7 @@ export function trackMenu(anchor, t, opts = {}) {
 }
 
 export async function startRadio(t) {
-  const { related } = await import('./api.js?v=19');
+  const { related } = await import('./api.js?v=20');
   toast('Starting radio…');
   try {
     const r = await related(t.id);
@@ -186,15 +190,15 @@ export async function downloadFlow(t) {
     const onProgress = (f) => { const pc = Math.round((typeof f === 'number' ? f : f?.ratio ?? f?.fraction ?? 0) * 100); if (pc >= last + 25 && pc < 100) { last = pc; toast(`Downloading ${t.title}… ${pc}%`); } };
     if (t.src === 'js') {
       let track = t;
-      if (!t.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js?v=19'); const st = await stream(t.id); track = { ...t, urls: [{ q: st.kbps || 320, url: st.url }] }; }
+      if (!t.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js?v=20'); const st = await stream(t.id); track = { ...t, urls: [{ q: st.kbps || 320, url: st.url }] }; }
       await DL.downloadTrack(track, { onProgress });
     } else if (t.src === 'local') { toast('Local file is already on this device'); return false; }
     else {
-      const { match } = await import('./api.js?v=19');
+      const { match } = await import('./api.js?v=20');
       const alt = await match(t, 'js').then((r) => r.track).catch(() => null);
       if (!alt) { toast("Couldn't download: no JioSaavn match for this YouTube song"); return false; }
       let track = alt;
-      if (!alt.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js?v=19'); const st = await stream(alt.id); track = { ...alt, urls: [{ q: st.kbps || 320, url: st.url }] }; }
+      if (!alt.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js?v=20'); const st = await stream(alt.id); track = { ...alt, urls: [{ q: st.kbps || 320, url: st.url }] }; }
       await DL.downloadTrack({ ...track, id: t.id, title: t.title, artist: t.artist, artists: t.artists, art: t.art, videoId: t.videoId, src: t.src, kind: t.kind }, { onProgress });
     }
     toast(`Downloaded ${t.title}`);

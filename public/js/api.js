@@ -3,7 +3,7 @@
 // public Piped instances as fallback when Invidious is down or slow.
 // Same return shapes as server.js /api/*, so the rest of the app is unchanged.
 // (The original server.js + lib/ are still in the repo for local use.)
-import { settings } from './store.js?v=19';
+import { settings } from './store.js?v=20';
 
 const SAAVN = ['https://saavnx.vercel.app/api', 'https://saavn.sumit.co/api', 'https://jiosaavn-api-privatecvc2.vercel.app'];
 const YT = 'https://yt.chocolatemoo53.com';
