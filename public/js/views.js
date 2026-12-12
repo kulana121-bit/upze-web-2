@@ -1,15 +1,15 @@
 // Screens: Home (Spotlight), Explore, Search, Library, collection / artist pages, Liked, History, playlists, Settings.
-import * as api from './api.js?v=18';
-import * as S from './store.js?v=18';
-import { icon } from './icons.js?v=18';
-import { player, EQ_PRESETS, EQ_FREQS } from './player.js?v=18';
+import * as api from './api.js?v=19';
+import * as S from './store.js?v=19';
+import { icon } from './icons.js?v=19';
+import { player, EQ_PRESETS, EQ_FREQS } from './player.js?v=19';
 import {
   $, esc, img, fmt, reg, listOf, tracksBlock, cardRow, quickPicks, shelf, skeleton, emptyState, card, trackRow,
   toast, prompt, confirmDialog, go, openItem, applyTheme, artColors, downloadAllFlow, menu,
-} from './ui.js?v=18';
-import * as DL from './downloads.js?v=18';
-import * as L from './logic.js?v=18';
-import { THEME_PRESETS, voiceSearch, localFilesToTracks, computeStats } from './extras.js?v=18';
+} from './ui.js?v=19';
+import * as DL from './downloads.js?v=19';
+import * as L from './logic.js?v=19';
+import { THEME_PRESETS, voiceSearch, localFilesToTracks, computeStats } from './extras.js?v=19';
 
 const view = () => $('#view');
 const isTrack = (x) => x && (x.kind === 'song' || x.kind === 'video');
@@ -501,7 +501,7 @@ function wireSettings(page) {
     artColors(player.current?.art).then(applyTheme);
     settingsPage(page);
   }));
-  v.querySelector('[data-cust-home]')?.addEventListener('click', () => import('./home.js?v=18').then((h) => h.customizeHome()));
+  v.querySelector('[data-cust-home]')?.addEventListener('click', () => import('./home.js?v=19').then((h) => h.customizeHome()));
   v.querySelectorAll('[data-unblock]').forEach((b) => b.addEventListener('click', () => { const [k, ...id] = b.dataset.unblock.split(':'); S.unblock(k, id.join(':')); settingsPage(page); }));
   v.querySelector('[data-reset]')?.addEventListener('click', async () => {
     if (await confirmDialog('Reset UpZe Web?', 'Likes, playlists, follows, history and settings in this browser will be deleted. Export a backup first if you want to keep them.', 'Reset')) S.resetAll();
