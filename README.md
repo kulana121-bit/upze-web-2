@@ -1,3 +1,23 @@
+# UpZe Web 2.1 — matches the Android app v1.08
+
+What changed in this version (same sources, same sound features — only the app around them):
+- **Looks like the phone app now.** Home is the Focus Bento: greeting with a context line, a swipeable song deck,
+  Pinned, Quick picks, On repeat, Made for you (Daily Mixes), time-of-day picks, Your mixes & playlists,
+  Because you played / Daylist, a folded "More for you" (Forgotten favourites, Rewind, More like this), then Discover.
+  Customize Home (the tune button) hides and reorders the sections.
+- **Explore is Browse:** Featured · Charts · New · Moods, with editorial cards, a numbered top 5 and a genre grid.
+- **Library** has the 6 tiles (Liked, Downloads, History, On this device, Albums & artists, Your stats), playlists as a
+  list or a grid with sorting, and Queues.
+- **Aura player like v1.08:** one calm colour from the artwork (no blur), the cover that breathes while playing (square,
+  circle or vinyl), a lyrics capsule, the slim seek bar, Shuffle / Repeat toggles, and Lyrics · Up next · Related · Tools.
+  A pane (Up next, Lyrics, Related, Credits) opens with a mini header and the pane switcher.
+- **The app's logic:** a play counts after 30 s (or half a short song); repeats, skips and the time of day are learned;
+  Infinite play ranks related songs by your taste (artists, likes, replays, time of day, skips) and spreads artists out;
+  search puts exact artist matches first; Not interested / Don't recommend this artist; Pin to Home; multiple queues;
+  Your stats for a week, month, year or all time; failing songs stop auto-skipping after 5 in a row.
+- **Lighter and faster:** no backdrop blur or blurred images anywhere, no spinning orb, fewer repaints (the deck and
+  times repaint in place), lazy images, content-visibility on long lists.
+
 # UpZe Web 1.0
 
 > **GitHub Pages edition (upze-web-2):** this repo also runs as a static site — the catalogue
