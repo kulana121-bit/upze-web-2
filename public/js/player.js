@@ -4,10 +4,11 @@
 //  - YouTube Music songs: direct audio stream in a plain <audio> element (background play).
 //    The official embedded iframe player is NOT used anywhere — it stops in background.
 // Like the app's router (Routing.kt), a song that can't play on its source fails over to a match on the other one.
-import * as api from './api.js?v=16';
-import { settings, setSetting, addHistory, saveSession, loadSession, lean } from './store.js?v=16';
-import { downloadUrl } from './downloads.js?v=16';
-import { fetchSegments, segmentAt, fadeVolumes } from './playerfx.js?v=16';
+import * as api from './api.js?v=18';
+import { settings, setSetting, addHistory, recordStart, saveSession, loadSession, lean, statsList, likedList, historyList, blockedData } from './store.js?v=18';
+import * as L from './logic.js?v=18';
+import { downloadUrl } from './downloads.js?v=18';
+import { fetchSegments, segmentAt, fadeVolumes } from './playerfx.js?v=18';
 
 const EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const EQ_PRESETS = {
@@ -31,6 +32,7 @@ class Player extends EventTarget {
     this.queue = []; this.index = -1; this.repeat = 'off'; this.shuffle = false;
     this.playing = false; this.buffering = false; this.error = null; this.via = null;
     this.sleep = null; this.context = null; this._seq = 0; this._counted = null;
+    this._guard = new L.ErrorSkipGuard(5); this._seedsUsed = new Set(); this._startedFor = null;
     this.audio = new Audio();
     this.audio.crossOrigin = 'anonymous';
     this.audio.preload = 'auto';
@@ -88,7 +90,7 @@ class Player extends EventTarget {
       const first = list.splice(Math.floor(Math.random() * list.length), 1)[0];
       list.sort(() => Math.random() - 0.5); list.unshift(first); start = 0;
     }
-    this.shuffle = shuffle;
+    this.shuffle = shuffle; this._seedsUsed = new Set();
     this.queue = list; this.index = Math.min(start, list.length - 1);
     this.emit('queue'); this.load(true);
   }
@@ -139,6 +141,7 @@ class Player extends EventTarget {
     if (this.backend !== 'spare') this.spare.pause();
     this._sb = []; this._sbFor = null; this._sbSkipped = new Set();
     this.error = null; this.buffering = true; this.via = null; this._counted = null;
+    if (this._startedFor !== t.id + ':' + this.index) { this._startedFor = t.id + ':' + this.index; if (autoplay) recordStart(t); }
     this.emit('track'); this.emit('state');
     try {
       const offline = t.src === 'local' && t.localUrl ? t.localUrl : await downloadUrl(t.id).catch(() => null);
@@ -164,8 +167,10 @@ class Player extends EventTarget {
       if (seq !== this._seq) return;
       this.buffering = false; this.playing = false; this.error = e.message || "Couldn't play this song";
       this.emit('state'); this.emit('error', this.error);
-      // Skip on after a moment, like the app does for an unplayable queue item.
-      setTimeout(() => { if (seq === this._seq && this.index < this.queue.length - 1) this.next(); }, 2500);
+      // Skip on after a moment, like the app does for an unplayable queue item — but never race through a dead
+      // network: ErrorSkipGuard allows 5 hops in a row until a later song really plays for 3 s.
+      if (this._guard.allow()) setTimeout(() => { if (seq === this._seq && this.index < this.queue.length - 1) { this._guard.record(); this.next(); } }, 2500);
+      else this.emit('toast', "Several songs couldn't play. Check your connection, then press play.");
     }
     this._loadSponsorBlock();
     this._media();
@@ -209,6 +214,7 @@ class Player extends EventTarget {
   _adoptSpare() {
     this.audio.pause(); this.ytAudio.pause();
     this.backend = 'spare'; this._spareFor = null; this._counted = null;
+    const cur = this.current; if (cur) { this._startedFor = cur.id + ':' + this.index; recordStart(cur); }
     this.spare.playbackRate = settings.speed;
     this.via = this.current?.src === 'local' ? 'Local file' : this.current?.src === 'yt' ? 'YouTube Music' : 'JioSaavn';
     this.emit('track'); this.emit('state'); this._loadSponsorBlock(); this._media(); this._persist(); this._prepareNext();
@@ -370,7 +376,7 @@ class Player extends EventTarget {
     this._tick();
   }
   async next(auto = false) {
-    if (auto && this.repeat === 'one') { this.seek(0); this.play(); return; }
+    if (auto && this.repeat === 'one') { this._counted = null; this.seek(0); this.play(); return; }
     if (this.index < this.queue.length - 1) { this.index++; this.emit('queue'); return this.load(true); }
     if (this.repeat === 'all' && this.queue.length) { this.index = 0; this.emit('queue'); return this.load(true); }
     if (settings.infinite && (await this._extend())) { this.index++; this.emit('queue'); return this.load(true); }
@@ -382,14 +388,25 @@ class Player extends EventTarget {
   }
   stop() { this.pause(); this.backend = null; this.playing = false; this.emit('state'); this.emit('track'); }
 
-  /** Infinite play: append what YouTube Music / JioSaavn would play after the last song, skipping repeats. */
+  /**
+   * Infinite play (QueueCoordinator.maybeAutoplay): the next seed is the recent pick closest to your taste; its
+   * related songs are deduped against the queue and recent history, ranked by Taste (artist weight, likes, how much
+   * you play a song, time of day, skips) and spread by Diversity. Songs and artists marked Not interested never come.
+   */
   async _extend() {
     const last = this.queue[this.queue.length - 1]; if (!last) return false;
     try {
-      const r = await api.related(last.id);
-      const seen = new Set(this.queue.slice(-60).map((t) => t.id));
-      let fresh = (r.tracks || []).filter((t) => !seen.has(t.id) && (t.duration || 0) < 900).slice(0, 15);
-      if (!fresh.length) fresh = (r.tracks || []).filter((t) => t.id !== last.id && (t.duration || 0) < 900).slice(0, 15);
+      const now = Date.now(); const stats = statsList(); const liked = likedList();
+      const weights = L.artistWeights(stats, liked, now); const sig = L.signals(stats, liked, now);
+      const seed = L.nextSeed(this.queue.slice(-5).filter((t) => t.src !== 'local'), this._seedsUsed, weights, sig) || last;
+      this._seedsUsed.add(seed.id);
+      const r = await api.related(seed.id);
+      const cand = (r.tracks || []).filter((t) => (t.duration || 0) < 900);
+      const opts = { queue: this.queue.slice(-80), recent: historyList().slice(0, 30), weights, likedIds: new Set(liked.map((t) => t.id)), sig, dayAff: L.artistAffinity(stats, L.partNow()), blocked: blockedData() };
+      let ranked = L.rankCandidates(cand, opts);
+      if (ranked.length < 4) ranked = L.rankCandidates(cand, { ...opts, recent: [] });
+      let fresh = L.diversify(ranked, 12, { playedIds: new Set(stats.map((s) => s.t.id)) });
+      if (!fresh.length) fresh = L.unblocked(cand.filter((t) => t.id !== last.id && !this.queue.some((q) => q.id === t.id)), blockedData()).slice(0, 10);
       if (!fresh.length) return false;
       this.queue.push(...fresh.map(lean)); this.emit('queue'); return true;
     } catch { return false; }
@@ -535,7 +552,8 @@ class Player extends EventTarget {
     }
     this._maybeCrossfade();
     this._syncVideo();
-    if (this.current && this.playing && pos > 3 && this._counted !== this.current.id) { this._counted = this.current.id; addHistory(this.current); }
+    if (this.current) this._guard.observe(this.current.id, pos, this.playing);
+    if (this.current && this.playing && this._counted !== this.current.id && pos >= L.countThreshold(this.duration)) { this._counted = this.current.id; addHistory(this.current); }
     this.emit('time', pos);
     if ('mediaSession' in navigator && this.duration && navigator.mediaSession.setPositionState) {
       try { navigator.mediaSession.setPositionState({ duration: this.duration, position: Math.min(pos, this.duration), playbackRate: settings.speed }); } catch { /* not supported */ }
