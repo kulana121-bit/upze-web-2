@@ -1,30 +1,27 @@
 // Screens: Home (Spotlight), Explore, Search, Library, collection / artist pages, Liked, History, playlists, Settings.
-import * as api from './api.js?v=16';
-import * as S from './store.js?v=16';
-import { icon } from './icons.js?v=16';
-import { player, EQ_PRESETS, EQ_FREQS } from './player.js?v=16';
+import * as api from './api.js?v=18';
+import * as S from './store.js?v=18';
+import { icon } from './icons.js?v=18';
+import { player, EQ_PRESETS, EQ_FREQS } from './player.js?v=18';
 import {
   $, esc, img, fmt, reg, listOf, tracksBlock, cardRow, quickPicks, shelf, skeleton, emptyState, card, trackRow,
-  toast, prompt, confirmDialog, go, openItem, applyTheme, artColors, downloadAllFlow,
-} from './ui.js?v=16';
-import * as DL from './downloads.js?v=16';
-import { THEME_PRESETS, voiceSearch, localFilesToTracks, computeStats } from './extras.js?v=16';
+  toast, prompt, confirmDialog, go, openItem, applyTheme, artColors, downloadAllFlow, menu,
+} from './ui.js?v=18';
+import * as DL from './downloads.js?v=18';
+import * as L from './logic.js?v=18';
+import { THEME_PRESETS, voiceSearch, localFilesToTracks, computeStats } from './extras.js?v=18';
 
 const view = () => $('#view');
 const isTrack = (x) => x && (x.kind === 'song' || x.kind === 'video');
 let token = 0; // bumps on every navigation so a slow load never paints over a newer page
 export const nextToken = () => ++token;
+export const currentToken = () => token;
 const alive = (t) => t === token;
 
 function topbar(title, extra = '') {
   return `<div class="topbar">${location.hash.split('/').length > 2 ? `<button class="iconbtn" data-back aria-label="Back">${icon('arrow_back')}</button>` : ''}<h1>${esc(title)}</h1><div style="flex:1"></div>${extra}</div>`;
 }
 const errorBlock = (e, retry = true) => emptyState('cloud_off', "Couldn't load this", e.message || String(e), retry ? '<button class="btn tonal" data-retry>Retry</button>' : '');
-
-function greeting() {
-  const h = new Date().getHours();
-  return h < 5 ? 'Late night vibes' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : h < 22 ? 'Good evening' : 'Late night vibes';
-}
 
 /** Feed shelves → HTML; song-only shelves become Quick-picks style when they're the first one. */
 function feedShelves(shelves, { label = '' } = {}) {
@@ -39,147 +36,6 @@ function feedShelves(shelves, { label = '' } = {}) {
   }).join('');
 }
 
-// ---- Home ------------------------------------------------------------------------------------------------------------
-export async function home() {
-  const t = nextToken();
-  const hist = S.historyList();
-  const spot = player.current || hist[0];
-  const v = view();
-  v.innerHTML = `${spotlight(spot)}${bubbles()}<div id="h-personal"></div><div id="h-feed">${skeleton(3)}</div>`;
-  if (spot) artColors(spot.art).then((c) => { if (alive(t) && !player.current) applyTheme(c); });
-  personal();
-  const src = S.settings.homeSource;
-  const other = src === 'yt' ? 'js' : 'yt';
-  try {
-    const [a, b] = await Promise.allSettled([api.home(src), api.home(other)]);
-    if (!alive(t)) return;
-    const main = a.status === 'fulfilled' ? a.value.shelves : [];
-    const more = b.status === 'fulfilled' ? b.value.shelves : [];
-    if (!main.length && !more.length) throw (a.reason || b.reason || new Error('Nothing came back'));
-    let qp = '';
-    const firstSongs = main.find((s) => s.items.filter(isTrack).length >= 8);
-    if (firstSongs) {
-      const songs = await withFollowedNew(firstSongs.items.filter(isTrack));
-      if (!alive(t)) return;
-      const id = reg(songs);
-      qp = shelf('Quick picks', quickPicks(songs), { sub: 'Start here', actions: `<button class="btn tonal" data-playall="${id}">${icon('play_arrow', true)}Play all</button>` });
-    }
-    $('#h-feed').innerHTML = qp + feedShelves(main.filter((s) => s !== firstSongs)) + feedShelves(more, { label: other === 'js' ? 'From JioSaavn' : 'From YouTube Music' });
-  } catch (e) {
-    if (alive(t)) $('#h-feed').innerHTML = errorBlock(e);
-  }
-}
-
-function spotlight(t) {
-  if (!t) {
-    return `<section class="spot"><div class="spot-in"><div><div class="greet">${greeting()}</div><h1>What do you want to hear?</h1>
-      <div class="by">YouTube Music and JioSaavn, in one place.</div><div class="acts"><a class="btn primary" href="#/search">${icon('search')}Search</a><a class="btn tonal" href="#/explore">${icon('explore')}Explore</a></div></div></div></section>`;
-  }
-  const playingNow = player.current?.id === t.id;
-  return `<section class="spot"><div class="spot-bg" style="background-image:url('${img(t.art)}')"></div><div class="spot-in">
-    <img class="spot-art" src="${img(t.art)}" alt="">
-    <div style="min-width:0"><div class="greet">${playingNow && player.playing ? 'Now playing' : playingNow ? 'Continue listening' : greeting() + ' · jump back in'}</div><h1>${esc(t.title)}</h1><div class="by">${esc(t.artist)}</div>
-    <div class="acts"><button class="btn primary" data-spot-play>${icon(playingNow && player.playing ? 'pause' : 'play_arrow', true)}${playingNow && player.playing ? 'Pause' : 'Play'}</button>
-    <button class="btn tonal" data-spot-radio>${icon('all_inclusive')}Radio</button>
-    <button class="btn ghost" data-shuffle-liked>${icon('shuffle')}Shuffle liked</button></div></div></div></section>`;
-}
-
-function bubbles() {
-  const b = (href, ic, label) => `<a class="bubble" href="${href}"><span class="c">${icon(ic, true)}</span>${label}</a>`;
-  return `<div class="bubbles">${b('#/liked', 'favorite', 'Liked')}${b('#/history', 'history', 'History')}${b('#/library', 'library_music', 'Library')}${b('#/explore', 'explore', 'Explore')}${b('#/search', 'search', 'Search')}</div>`;
-}
-
-function personal() {
-  const hist = S.historyList();
-  let html = '';
-  if (hist.length) {
-    const recent = hist.slice(0, 10);
-    const id = reg(recent);
-    html += shelf('Jump back in', `<div class="jump">${recent.map((t, i) => `<div class="jcard" data-list="${id}" data-i="${i}" role="button" tabindex="0"><img src="${img(t.art)}" alt=""><div style="min-width:0"><div class="ell" style="font-weight:600">${esc(t.title)}</div><div class="ell muted" style="font-size:13px">${esc(t.artist)}</div></div></div>`).join('')}</div>`,
-      { actions: '<a class="btn ghost" href="#/history">See all</a>' });
-  }
-  const rep = S.onRepeat(5);
-  if (rep.length >= 3) {
-    const id = reg(rep);
-    html += `<div class="repeat-list">${shelf('On repeat', `<div class="tracks">${rep.map((t, i) => trackRow(t, id, i, { num: true })).join('')}</div>`, { sub: 'Your top songs right now', actions: `<button class="btn tonal" data-playall="${id}">${icon('play_arrow', true)}Play all</button>` })}</div>`;
-  }
-  const arts = S.topArtists(12).filter((a) => a.id);
-  if (arts.length >= 3) html += shelf('Your top artists', cardRow(arts.map((a) => ({ id: a.id, kind: 'artist', title: a.name, art: a.art, subtitle: 'Artist' }))));
-  $('#h-personal').innerHTML = html;
-}
-
-/**
- * Quick picks get 1–2 new songs from artists you follow, rotating on each visit and never pinned
- * (the app's QuickNewRotation: a song shown is skipped for a while, then forgotten after 45 days).
- */
-async function withFollowedNew(songs) {
-  const follows = S.followList().filter((a) => a.id?.startsWith('yt:') || a.id?.startsWith('js:ar:'));
-  if (!follows.length) return songs;
-  const rot = S.rotation(); const now = Date.now();
-  for (const [k, at] of Object.entries(rot.shown)) if (now - at > 45 * 864e5) delete rot.shown[k];
-  const pick = follows.sort(() => Math.random() - 0.5).slice(0, 2);
-  const found = [];
-  await Promise.all(pick.map(async (a) => {
-    try {
-      const p = await api.page(a.id);
-      const heard = new Set(S.historyList().map((h) => h.id));
-      const cand = (p.tracks || []).filter((x) => !heard.has(x.id) && !rot.shown[x.id] && !songs.some((s) => s.id === x.id));
-      if (cand[0]) found.push(cand[0]);
-    } catch { /* artist page unavailable: skip */ }
-  }));
-  found.slice(0, 2).forEach((x, i) => { rot.shown[x.id] = now; songs.splice(Math.min(songs.length, i === 0 ? 1 : 5), 0, x); });
-  S.saveRotation(rot);
-  return songs;
-}
-
-// ---- Explore ---------------------------------------------------------------------------------------------------------
-export async function explore() {
-  const t = nextToken();
-  view().innerHTML = topbar('Explore') + `<div class="chips">
-      <a class="chip" href="#/page/${encodeURIComponent('yt:FEmusic_new_releases')}">${icon('new_releases')}New releases</a>
-      <a class="chip" href="#/page/${encodeURIComponent('yt:FEmusic_charts')}">${icon('leaderboard')}Charts</a>
-      <a class="chip" href="#/page/${encodeURIComponent('yt:FEmusic_moods_and_genres')}">${icon('mood')}Moods &amp; genres</a></div>
-    <div id="x-follow"></div><div id="x-feed">${skeleton(3)}</div>`;
-  newFromFollowed(t);
-  try {
-    const d = await api.explore();
-    if (!alive(t)) return;
-    const moods = (d.explore.moods || []).filter((m) => !/^FEmusic_/.test(m.id.slice(3).split('|')[0]) || m.id.includes('|')).slice(0, 16);
-    const ex = d.explore.shelves.filter((s) => !s.items.every((i) => i.kind === 'mood'));
-    let html = '';
-    if (ex[0]) html += feedShelves([ex[0]]);
-    if (moods.length) {
-      const id = reg(moods);
-      html += shelf('Moods & genres', `<div class="moods">${moods.map((m, i) => `<div class="mood" data-item="${id}:${i}" role="button" tabindex="0" style="${m.color ? `border-left-color:${m.color}` : ''}">${esc(m.title)}</div>`).join('')}</div>`,
-        { actions: `<a class="btn ghost" href="#/page/${encodeURIComponent('yt:FEmusic_moods_and_genres')}">See all</a>` });
-    }
-    html += feedShelves(ex.slice(1));
-    html += feedShelves(d.charts.shelves.filter((s) => !/podcast/i.test(s.title)), { label: 'Charts' });
-    html += feedShelves(d.saavn.shelves, { label: 'From JioSaavn' });
-    $('#x-feed').innerHTML = html || emptyState('explore', 'Nothing to explore right now', 'Tap Retry to try again.', '<button class="btn tonal" data-retry>Retry</button>');
-  } catch (e) { if (alive(t)) $('#x-feed').innerHTML = errorBlock(e); }
-}
-
-/** Explore › New: new albums & singles from the artists you follow (NewFromFollowed.kt). */
-async function newFromFollowed(t) {
-  const follows = S.followList().slice(0, 8);
-  const box = $('#x-follow');
-  if (!follows.length) {
-    box.innerHTML = shelf('New from your artists', `<div class="jcard" style="max-width:520px;cursor:default">${icon('person_add')}<div>Follow artists (the button on any artist page) and their new songs show up here and in Quick picks.</div></div>`);
-    return;
-  }
-  const items = [];
-  await Promise.all(follows.map(async (a) => {
-    try {
-      const p = await api.page(a.id);
-      const rel = (p.shelves || []).filter((s) => /single|album|release/i.test(s.title)).flatMap((s) => s.items.slice(0, 2));
-      items.push(...rel.map((x) => ({ ...x, subtitle: `${a.title} · ${x.subtitle || ''}`.replace(/ · $/, '') })));
-    } catch { /* skip that artist */ }
-  }));
-  if (!alive(t)) return;
-  box.innerHTML = items.length ? shelf('New from your artists', cardRow(items.slice(0, 20)), { sub: 'From artists you follow' }) : '';
-}
-
 // ---- Search ----------------------------------------------------------------------------------------------------------
 let sugTimer;
 export async function search(q = '') {
@@ -189,8 +45,8 @@ export async function search(q = '') {
   view().innerHTML = `<div class="topbar"><div class="sbox">${icon('search')}<input id="q" type="search" placeholder="Songs, artists, albums, playlists" value="${esc(q)}" autocomplete="off" spellcheck="false" aria-label="Search">
       <button class="iconbtn" data-voice aria-label="Voice search">${icon('mic')}</button>
       <button class="iconbtn clear ${q ? '' : 'hidden'}" data-clear aria-label="Clear">${icon('close')}</button><div class="sugg hidden" id="sugg"></div></div></div>
-    <div class="chips" style="margin:4px 0 6px">${[['all', 'All'], ['yt', 'YouTube Music'], ['js', 'JioSaavn']].map(([k, l]) => `<button class="chip ${src === k ? 'on' : ''}" data-src="${k}">${l}</button>`).join('')}</div>
-    <div class="chips" style="margin:0 0 6px">${[['all', 'All'], ['songs', 'Songs'], ['videos', 'Videos'], ['albums', 'Albums'], ['artists', 'Artists'], ['playlists', 'Playlists']].map(([k, l]) => `<button class="chip ${type === k ? 'on' : ''}" data-type="${k}">${l}</button>`).join('')}</div>
+    <div class="chips srow" style="margin:4px 0 6px"><button class="chip on" data-src-menu>${icon('explore')}${{ all: 'All sources', yt: 'YouTube Music', js: 'JioSaavn' }[src] || 'All sources'}${icon('expand_more')}</button>
+      ${[['all', 'All'], ['songs', 'Songs'], ['videos', 'Videos'], ['albums', 'Albums'], ['artists', 'Artists'], ['playlists', 'Playlists']].map(([k, l]) => `<button class="chip ${type === k ? 'on' : ''}" data-type="${k}">${l}</button>`).join('')}</div>
     <div id="results"></div>`;
   view().querySelector('[data-voice]').addEventListener('click', (e) => {
     const btn = e.currentTarget;
@@ -202,6 +58,7 @@ export async function search(q = '') {
     if (!ctl) { toast('Voice search is not supported in this browser'); return; }
     btn.classList.add('mic-live'); toast('Listening… boliye');
   });
+  view().querySelector('[data-src-menu]').addEventListener('click', (e) => menu(e.currentTarget, [['all', 'All sources'], ['yt', 'YouTube Music'], ['js', 'JioSaavn']].map(([k, l]) => ({ icon: src === k ? 'check' : 'search', label: l, run: () => { S.setSetting('searchSource', k); search(q); } }))));
   view().querySelectorAll('[data-type]').forEach((b) => b.addEventListener('click', () => {
     S.setSetting('searchType', b.dataset.type);
     view().querySelectorAll('[data-type]').forEach((x) => x.classList.toggle('on', x === b));
@@ -265,11 +122,14 @@ function renderResults(q, r) {
   const want = (k) => type === 'all' || type === k;
     const y = r.yt || {}; const j = r.js || {};
     const first = S.settings.priority === 'js' ? [j, y] : [y, j];
-    const songsA = (first[0].songs || []); const songsB = (first[1].songs || []);
-    const top = y.top && S.settings.priority !== 'js' ? y.top : (songsA[0] || songsB[0] || y.top);
+    // SearchTop: exact artist matches first, then a small personal lift; Top result is never a video.
+    const now = Date.now(); const w = L.artistWeights(S.statsList(), S.likedList(), now); const likedIds = new Set(S.likedList().map((x) => x.id));
+    const songsA = L.rerankSearch(q, (first[0].songs || []), w, likedIds); const songsB = L.rerankSearch(q, (first[1].songs || []), w, likedIds);
+    const yTop = y.top && y.top.kind !== 'video' ? y.top : null;
+    const top = yTop && S.settings.priority !== 'js' && !songsA.length ? yTop : (songsA[0] || songsB[0] || yTop);
     let html = '';
     if (want('songs') && (top || songsA.length)) {
-      const topId = top ? reg([top]) : null;
+      const topId = top ? reg(isTrack(top) ? [top, ...songsA.filter((x) => x.id !== top.id)] : [top]) : null;
       const topHtml = top ? `<div class="top-result ${top.kind === 'artist' ? 'artist' : ''}" data-item="${topId}:0" role="button" tabindex="0"><img src="${img(top.art)}" alt="">
           <div style="min-width:0"><div class="dim" style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.08em">Top result · ${esc(top.kind)}</div>
           <div style="font-size:26px;font-weight:700;letter-spacing:-.02em" class="ell">${esc(top.title)}</div><div class="muted ell">${esc(top.artist || top.subtitle || '')}</div>
@@ -343,34 +203,6 @@ function renderPage(p, title, t) {
   if (p.art) artColors(p.art).then((c) => { if (alive(t) && !player.current) applyTheme(c); });
 }
 
-// ---- Library ----------------------------------------------------------------------------------------------------------
-export function library() {
-  nextToken();
-  const pls = S.playlistList(); const liked = S.likedList(); const follows = S.followList(); const saved = S.savedList();
-  const plCards = [
-    { id: '#liked', kind: 'local', title: 'Liked songs', subtitle: `${liked.length} songs`, art: liked[0]?.art },
-    ...pls.map((p) => ({ id: '#pl:' + p.id, kind: 'local', title: p.name, subtitle: `${p.tracks.length} songs`, art: p.tracks[0]?.art })),
-  ];
-  const pid = reg(plCards);
-  let html = topbar('Library', `<button class="btn tonal" data-new-pl>${icon('add')}New playlist</button>`);
-  html += shelf('Your playlists', `<div class="row">${plCards.map((c, i) => card(c, pid, i)).join('')}</div>`);
-  html += follows.length ? shelf('Artists you follow', cardRow(follows.map((a) => ({ ...a, kind: 'artist', subtitle: 'Artist' }))))
-    : shelf('Artists you follow', '<div class="muted">Follow artists from their page. Their new songs show up in Explore and Quick picks.</div>');
-  if (saved.length) html += shelf('Saved albums & playlists', cardRow(saved));
-  const hist = S.historyList().slice(0, 8);
-  if (hist.length) html += shelf('Recently played', tracksBlock(hist), { actions: '<a class="btn ghost" href="#/history">See all</a>' });
-  html += shelf('Downloads & local', `<div class="chips">
-      <a class="chip" href="#/downloads">${icon('download')}Downloaded songs</a>
-      <button class="chip" data-local-pick>${icon('upload')}Play local files</button>
-      <a class="chip" href="#/stats">${icon('leaderboard')}Your stats & Wrapped</a></div>
-    <div class="dim" style="margin-top:10px;font-size:13px">Downloads play offline. Local files: pick audio from this device, or drag & drop anywhere.</div>
-    <div id="lib-locals">${S.localList().length ? tracksBlock(S.localList()) : ''}</div>`);
-  html += shelf('Backup', `<div class="chips"><button class="chip" data-export>${icon('download')}Export library</button><button class="chip" data-import>${icon('upload')}Import backup</button></div>
-    <div class="dim" style="margin-top:10px;font-size:13px">Everything is kept in this browser only. Export it to move to another browser or computer.</div>`);
-  view().innerHTML = html;
-  view().querySelector('[data-local-pick]')?.addEventListener('click', pickLocalFiles);
-}
-
 export function pickLocalFiles() {
   const inp = document.createElement('input');
   inp.type = 'file'; inp.accept = 'audio/*'; inp.multiple = true;
@@ -400,27 +232,6 @@ export async function downloadsView() {
       <div class="tracks">${tracks.map((x, i) => trackRow(x, id, i)).join('')}</div>
       <div class="dim" style="font-size:13px;margin-top:12px">Delete a download from its ⋮ menu in this list.</div>`
       : emptyState('download', 'No downloads yet', 'Use ⋮ → Download for offline on any song. JioSaavn songs download directly; YouTube songs via their JioSaavn match.'));
-}
-
-export function statsView() {
-  nextToken();
-  const st = computeStats({ history: S.historyList(), stats: S.statsData(), liked: S.likedList() });
-  const hours = Math.floor((st.totalSeconds || 0) / 3600); const mins = Math.round(((st.totalSeconds || 0) % 3600) / 60);
-  const tod = st.timeOfDay || {};
-  const buckets = [['Morning', tod.morning || 0], ['Afternoon', tod.afternoon || 0], ['Evening', tod.evening || 0], ['Night', tod.night || 0]];
-  const maxB = Math.max(1, ...buckets.map((b) => b[1]));
-  const topSongs = st.topSongs || []; const sid = reg(topSongs.map((x) => x.track || x));
-  view().innerHTML = topbar('Your stats') + `
-    <div class="stat-grid">
-      <div class="stat-card"><b>${st.totalPlays || 0}</b><span>Songs played</span></div>
-      <div class="stat-card"><b>${hours}h ${mins}m</b><span>Listening time (est.)</span></div>
-      <div class="stat-card"><b>${st.streakDays || 0} din</b><span>Day streak</span></div>
-      <div class="stat-card"><b>${S.likedList().length}</b><span>Liked songs</span></div>
-    </div>
-    ${shelf('Kab sunte ho', `<div class="bars">${buckets.map(([l, v]) => `<div style="height:${Math.max(4, v / maxB * 100)}%"><span>${l} · ${v}</span></div>`).join('')}</div><div style="height:24px"></div>`)}
-    ${topSongs.length ? shelf('Top songs', `<div class="tracks">${topSongs.map((x, i) => trackRow(x.track || x, sid, i, { num: true })).join('')}</div>`) : emptyState('leaderboard', 'Abhi stats khaali hai', 'Kuch gaane chalao, Wrapped yahi banega.')}
-    ${(st.topArtists || []).length ? shelf('Top artists', cardRow(st.topArtists.map((a) => ({ id: a.id || '', kind: 'artist', title: a.name, art: a.art, subtitle: 'Artist' })).filter((a) => a.id))) : ''}
-    ${(st.onRepeat || []).length ? shelf('On repeat', tracksBlock(st.onRepeat.map((x) => x.track || x))) : ''}`;
 }
 
 export function liked() {
@@ -481,9 +292,9 @@ const sel = (key, label, sub, ic, opts) => `<div class="set">${icon(ic)}<div cla
 // so they are not shown as dummy rows.
 const SET_CATS = [
   ['Listening', ['quality', 'playback', 'sound', 'lyrics']],
-  ['Look & feel', ['appearance', 'customize']],
+  ['Look & feel', ['appearance', 'customize', 'player', 'home']],
   ['Music sources', ['sources']],
-  ['Smart features', ['artists']],
+  ['Smart features', ['artists', 'taste']],
   ['Your music & data', ['stats', 'storage', 'backup', 'privacy']],
   ['Help & about', ['diagnostics', 'about']],
 ];
@@ -494,6 +305,9 @@ const SET_ENTRIES = {
   lyrics: ['lyrics', 'Lyrics', 'lrclib synced share card line'],
   appearance: ['palette', 'Appearance', 'theme presets obsidian nord vaporwave amoled dark light pure black dynamic colour artwork accent'],
   customize: ['tune', 'Customize', 'theme presets obsidian nord vaporwave amoled corners roundness reduce motion visualizer'],
+  player: ['play_arrow', 'Player', 'player cover shape square circle vinyl aura now playing layout'],
+  home: ['home', 'Home layout', 'customize home sections order hide pinned quick picks on repeat'],
+  taste: ['block', 'Your taste', 'not interested blocked songs artists hidden recommend autoplay infinite'],
   sources: ['explore', 'Sources', 'home feed search priority region languages jiosaavn youtube music'],
   artists: ['person', 'Your artists', 'artists follow favourite top recommendations'],
   stats: ['leaderboard', 'Listen stats', 'stats wrapped top songs artists streak minutes'],
@@ -515,6 +329,9 @@ function setSubtitle(page) {
     case 'sources': return `${st.homeSource === 'yt' ? 'YouTube Music' : 'JioSaavn'} home · ${st.region}`;
     case 'artists': { const n = S.followList().length; return n ? `${n} followed` : 'Follow artists to tune Home'; }
     case 'stats': return 'Your most played songs, artists and streak';
+    case 'player': return `Cover: ${st.coverShape}`;
+    case 'home': { const h = S.homeLayoutData().hidden.length; return h ? `${h} section${h > 1 ? 's' : ''} hidden` : 'All sections shown'; }
+    case 'taste': { const b = S.blockedData(); const n = b.songs.length + b.artists.length; return n ? `${n} hidden from recommendations` : 'Nothing hidden'; }
     case 'storage': return 'Downloads and local files';
     case 'backup': return 'Save liked songs, playlists, history and settings to a file';
     case 'privacy': return st.pauseHistory ? 'History paused' : 'History, searches, clear data';
@@ -590,6 +407,20 @@ function settingsPage(page) {
     <div class="set">${icon('tune')}<div class="lbl"><b>Corner roundness</b><span>${Math.round(st.corners * 100)}% · cards, rows, artwork and sheets</span></div><input type="range" class="slim" min="0.5" max="1.5" step="0.05" value="${st.corners}" data-set="corners" style="width:180px;--v:${(st.corners - 0.5) * 100}%"></div>
     ${sw('reduceMotion', 'Reduce motion', 'Turn off the drifting aura and transitions', 'auto_awesome')}
     ${sw('visualizer', 'Visualizer', 'Player me beat bars', 'graphic_eq')}</div>`;
+  else if (page === 'player') body = `<div class="set-group">
+    ${sel('coverShape', 'Cover shape', 'How the artwork sits on the player', 'album', [['square', 'Square'], ['circle', 'Circle'], ['vinyl', 'Vinyl (spins while playing)']])}
+    ${sw('reduceMotion', 'Reduce motion', 'No slow artwork drift, instant transitions', 'auto_awesome')}</div>`;
+  else if (page === 'home') body = `<div class="set-group">
+    <button class="set" data-cust-home style="width:100%;text-align:left">${icon('tune')}<div class="lbl"><b>Customize Home</b><span>Show, hide and order Pinned, Quick picks, On repeat, Made for you…</span></div>${icon('keyboard_arrow_right')}</button>
+    ${sel('homeSource', 'Home feed', 'Which catalogue fills Home first', 'home', [['yt', 'YouTube Music'], ['js', 'JioSaavn']])}</div>`;
+  else if (page === 'taste') {
+    const b = S.blockedData();
+    const row = (kind, id, m) => `<div class="set">${kind === 'song' ? `<img src="${img(m?.art)}" alt="" style="width:40px;height:40px;border-radius:var(--r8);object-fit:cover">` : icon('person')}<div class="lbl"><b>${esc(m?.title || id)}</b><span>${kind === 'song' ? esc(m?.artist || '') : "Artist · won't be recommended"}</span></div><button class="btn ghost sm" data-unblock="${kind}:${esc(id)}">Remove</button></div>`;
+    body = `<div class="set-group"><h3>Not interested</h3>
+      ${b.songs.length || b.artists.length ? [...b.artists.map((a) => row('artist', a, b.songMeta['ar:' + a])), ...b.songs.map((x) => row('song', x, b.songMeta[x]))].join('')
+        : `<div class="set">${icon('info')}<div class="lbl"><b>Nothing hidden</b><span>Use ⋮ › Not interested on a song, or Don't recommend this artist. They stay out of Home, radio and Infinite play.</span></div></div>`}</div>
+      <div class="set-group"><h3>How recommendations work</h3><div class="set">${icon('auto_awesome')}<div class="lbl"><b>On this device</b><span>Infinite play, Quick picks, On repeat and the Daylist rank songs by the artists you play, your likes, how much you replay a song, the time of day and what you skip. Nothing leaves this browser.</span></div></div></div>`;
+  }
   else if (page === 'sources') body = `<div class="set-group">
     ${sel('homeSource', 'Home feed', 'Which catalogue fills Home first', 'home', [['yt', 'YouTube Music'], ['js', 'JioSaavn']])}
     ${sel('priority', 'Search priority', 'Whose songs come first in search results', 'search', [['yt', 'YouTube Music first'], ['js', 'JioSaavn first']])}
@@ -642,6 +473,7 @@ function wireSettings(page) {
       if (key === 'eqPreset') S.setSetting('eq', [...EQ_PRESETS[val]]);
       if (key === 'speed') { player.setSpeed(val); return; }
       S.setSetting(key, val);
+      if (key === 'coverShape') document.documentElement.dataset.cover = val;
       if (['theme', 'pureBlack', 'artColors', 'accent', 'corners', 'reduceMotion'].includes(key)) {
         artColors(player.current?.art).then(applyTheme);
         if (key === 'corners') el.closest('.set').querySelector('.lbl span').textContent = `${Math.round(val * 100)}% · cards, rows, artwork and sheets`;
@@ -669,7 +501,8 @@ function wireSettings(page) {
     artColors(player.current?.art).then(applyTheme);
     settingsPage(page);
   }));
-  v.querySelector('[data-local-pick]')?.addEventListener('click', pickLocalFiles);
+  v.querySelector('[data-cust-home]')?.addEventListener('click', () => import('./home.js?v=18').then((h) => h.customizeHome()));
+  v.querySelectorAll('[data-unblock]').forEach((b) => b.addEventListener('click', () => { const [k, ...id] = b.dataset.unblock.split(':'); S.unblock(k, id.join(':')); settingsPage(page); }));
   v.querySelector('[data-reset]')?.addEventListener('click', async () => {
     if (await confirmDialog('Reset UpZe Web?', 'Likes, playlists, follows, history and settings in this browser will be deleted. Export a backup first if you want to keep them.', 'Reset')) S.resetAll();
   });
