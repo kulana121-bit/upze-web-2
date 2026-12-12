@@ -1,15 +1,16 @@
 // UpZe Web: shell, router, mini player / Orb dock, click delegation and keyboard shortcuts.
-import * as S from './store.js?v=16';
-import { icon } from './icons.js?v=16';
-import { player } from './player.js?v=16';
-import * as V from './views.js?v=16';
-import * as NP from './nowplaying.js?v=16';
+import * as S from './store.js?v=18';
+import { icon } from './icons.js?v=18';
+import { player } from './player.js?v=18';
+import * as V from './views.js?v=18';
+import * as H from './home.js?v=18';
+import * as NP from './nowplaying.js?v=18';
 import {
   $, esc, img, fmt, listOf, openItem, trackMenu, toast, prompt, confirmDialog, pickPlaylist, go, closeMenus,
   applyTheme, artColors, resetRegistry, startRadio, downloadAllFlow,
-} from './ui.js?v=16';
-import { localFilesToTracks } from './extras.js?v=16';
-import * as DL from './downloads.js?v=16';
+} from './ui.js?v=18';
+import { localFilesToTracks } from './extras.js?v=18';
+import * as DL from './downloads.js?v=18';
 
 const TABS = [
   ['home', 'Home', '#/home'], ['explore', 'Explore', '#/explore'], ['search', 'Search', '#/search'],
@@ -25,6 +26,7 @@ function shell() {
     <a class="side-pl" href="#/liked"><span class="iconbtn" style="width:36px;height:36px;background:var(--accent-c);border-radius:var(--r8)">${icon('favorite', true, 'sm')}</span><span>Liked songs</span></a>
     <a class="side-pl" href="#/downloads"><span class="iconbtn" style="width:36px;height:36px;background:var(--s2);border-radius:var(--r8)">${icon('download', false, 'sm')}</span><span>Downloads</span></a>
     <a class="side-pl" href="#/stats"><span class="iconbtn" style="width:36px;height:36px;background:var(--s2);border-radius:var(--r8)">${icon('leaderboard', false, 'sm')}</span><span>Your stats</span></a>
+    <a class="side-pl" href="#/saved"><span class="iconbtn" style="width:36px;height:36px;background:var(--s2);border-radius:var(--r8)">${icon('bookmark', false, 'sm')}</span><span>Albums & artists</span></a>
     <a class="side-pl" href="#/history"><span class="iconbtn" style="width:36px;height:36px;background:var(--s2);border-radius:var(--r8)">${icon('history', false, 'sm')}</span><span>History</span></a>
     <div id="side-pls"></div>
     <button class="side-pl" data-new-pl style="margin-top:4px"><span class="iconbtn" style="width:36px;height:36px;border:1px dashed var(--text3);border-radius:var(--r8)">${icon('add', false, 'sm')}</span><span>New playlist</span></button>
@@ -59,6 +61,7 @@ function sidePlaylists() {
   $('#side-pls').innerHTML = S.playlistList().slice(0, 12).map((p) => `<a class="side-pl" href="#/playlist/${p.id}"><img class="art" src="${img(p.tracks[0]?.art)}" alt=""><span class="ell">${esc(p.name)}</span></a>`).join('');
 }
 
+let lastTab = '#/home';
 // ---- router --------------------------------------------------------------------------------------------------------
 function route() {
   closeMenus(); resetRegistry();
@@ -66,23 +69,29 @@ function route() {
   const [path, qs] = h.slice(1).split('?');
   const q = new URLSearchParams(qs || '');
   const parts = path.split('/').filter(Boolean);
-  const tab = '#/' + (parts[0] || 'home');
-  document.querySelectorAll('[data-tab]').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab || (tab === '#/page' && a.dataset.tab === '#/explore' && false)));
+  const p0 = parts[0] || 'home';
+  if (['home', 'explore', 'search', 'library', 'settings'].includes(p0)) lastTab = '#/' + p0;
+  else if (['liked', 'history', 'downloads', 'stats', 'playlist', 'saved', 'local'].includes(p0)) lastTab = '#/library';
+  const tab = lastTab;
+  document.querySelectorAll('[data-tab]').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
   const v = $('#view'); v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter');
   $('#main').scrollTop = 0;
   switch (parts[0] || 'home') {
-    case 'home': return V.home();
-    case 'explore': return V.explore();
+    case 'home': return H.home();
+    case 'explore': return H.explore();
     case 'search': return V.search(q.get('q') || '');
-    case 'library': return V.library();
+    case 'library': return H.library();
+    case 'saved': return H.savedView();
+    case 'local': return H.localView();
+    case 'shelf': return H.shelfView();
     case 'settings': return V.settingsView(parts[1] || '');
     case 'liked': return V.liked();
     case 'history': return V.history();
     case 'downloads': return V.downloadsView();
-    case 'stats': return V.statsView();
+    case 'stats': return H.statsView();
     case 'playlist': return V.localPlaylist(parts[1]);
     case 'page': return V.page(decodeURIComponent(parts.slice(1).join('/')), q.get('title') || '');
-    default: return V.home();
+    default: return H.home();
   }
 }
 
@@ -101,6 +110,7 @@ function paintTrack() {
     r.classList.toggle('now', !!it && it.id === t.id);
   });
   artColors(t.art).then(applyTheme);
+  H.paintDeck();
 }
 function paintLike() { const t = player.current; const on = !!t && S.isLiked(t.id); const b = $('#b-like'); b.classList.toggle('on', on); b.innerHTML = icon('favorite', on); }
 function paintState() {
@@ -113,7 +123,9 @@ function paintState() {
   document.body.classList.toggle('paused', !player.playing);
   const vol = $('#b-vol'); vol.value = S.settings.volume; vol.style.setProperty('--v', S.settings.volume * 100 + '%');
   $('#b-vol-ic').innerHTML = icon(S.settings.volume === 0 ? 'volume_off' : 'volume_up');
+  if (stateKey !== (stateKey = `${player.playing}|${player.current?.id}`)) H.paintDeck();
 }
+let stateKey = '';
 function paintTime(pos) {
   const d = player.duration;
   const s = $('#b-seek');
@@ -128,15 +140,21 @@ async function onClick(e) {
   const el = e.target;
   const t = (sel) => el.closest(sel);
   let x;
-  if ((x = t('[data-more]')) && !t('#np')) { e.preventDefault(); const [l, i] = x.dataset.more.split(':'); const tr = listOf(l)[+i]; return tr && trackMenu(x, tr, playlistExtra(l, +i)); }
+  if ((x = t('[data-more]')) && !t('#np')) { e.preventDefault(); const [l, i] = x.dataset.more.split(':'); const tr = listOf(l)[+i]; return tr && trackMenu(x, tr, { list: listOf(l), index: +i, extra: playlistExtra(l, +i) }); }
   if ((x = t('[data-play]'))) {
     e.stopPropagation(); const [l, i] = x.dataset.play.split(':'); const list = listOf(l); const it = list[+i];
     if (it?.kind === 'local') return playLocal(it);
     if (it && (it.kind === 'song' || it.kind === 'video')) return openItem(it, list);
-    if (it) { try { const { page } = await import('./api.js?v=16'); const p = await page(it.id); player.playList(p.tracks || [], 0, { context: { title: p.title } }); } catch (err) { toast(err.message); } }
+    if (it) { try { const { page } = await import('./api.js?v=18'); const p = await page(it.id); player.playList(p.tracks || [], 0, { context: { title: p.title } }); } catch (err) { toast(err.message); } }
     return;
   }
-  if ((x = t('.trk[data-list], .jcard[data-list]')) && !t('#np')) { const list = listOf(x.dataset.list); return player.playList(list, +x.dataset.i, { context: { title: ctxTitle() } }); }
+  if ((x = t('[data-see-all]'))) return H.openShelf(x.dataset.title, listOf(x.dataset.seeAll), x.dataset.sub || '');
+  if ((x = t('[data-mix]'))) { const [l, i] = x.dataset.mix.split(':'); const m = listOf(l)[+i]; return m && H.playMix(m); }
+  if (t('[data-local-pick]')) return V.pickLocalFiles();
+  if ((x = t('a.trk[href]'))) return;
+  if ((x = t('.trk[data-list], .jcard[data-list], .pin[data-list]')) && !t('#np') && !t('.dialog')) {
+    const list = listOf(x.dataset.list); const it = list[+x.dataset.i];
+    if (it && player.current?.id === it.id && x.classList.contains('pin')) return player.toggle(); return player.playList(list, +x.dataset.i, { context: { title: ctxTitle() } }); }
   if ((x = t('[data-item]'))) {
     const [l, i] = x.dataset.item.split(':'); const list = listOf(l); const it = list[+i];
     if (it?.kind === 'local') return go(it.id === '#liked' ? '#/liked' : '#/playlist/' + it.id.slice(4));
@@ -169,7 +187,7 @@ async function onClick(e) {
   if (t('#bar [data-repeat]')) return player.cycleRepeat();
   if (t('[data-like-cur]')) { e.stopPropagation(); const c = player.current; if (c) toast(S.toggleLike(c) ? 'Added to Liked songs' : 'Removed from Liked songs'); return paintLike(); }
   if (t('[data-mute]')) { const v = S.settings.volume; player.setVolume(v > 0 ? 0 : (S.settings._lastVol || 0.8)); if (v > 0) S.setSetting('_lastVol', v); return; }
-  if ((x = t('[data-open-pane]'))) { NP.open(); return document.querySelector(`#np .pane-tabs [data-pane="${x.dataset.openPane}"]`)?.click(); }
+  if ((x = t('[data-open-pane]'))) return NP.open(x.dataset.openPane);
   if (t('[data-open-np]') || t('#orb')) return NP.open();
 }
 
@@ -248,6 +266,17 @@ function start() {
     onKey(e);
   });
   $('#b-vol').addEventListener('input', (e) => player.setVolume(Number(e.target.value)));
+  // Orb: swipe left / right skips, swipe up opens the player (CapsuleDock OrbNowPlaying).
+  const orb = $('#orb'); let ox = null; let oy = null; let swiped = false;
+  orb.addEventListener('touchstart', (e) => { ox = e.touches[0].clientX; oy = e.touches[0].clientY; swiped = false; }, { passive: true });
+  orb.addEventListener('touchmove', (e) => { if (ox == null) return; const dx = e.touches[0].clientX - ox; orb.style.transform = `translateX(${dx * 0.35}px)`; }, { passive: true });
+  orb.addEventListener('touchend', (e) => {
+    orb.style.transform = ''; if (ox == null) return;
+    const dx = e.changedTouches[0].clientX - ox; const dy = e.changedTouches[0].clientY - oy; ox = null;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) { swiped = true; dx < 0 ? player.next() : player.prev(); }
+    else if (dy < -50) { swiped = true; NP.open(); }
+  });
+  orb.addEventListener('click', (e) => { if (swiped) { e.stopPropagation(); e.preventDefault(); swiped = false; } }, true);
   player.addEventListener('track', paintTrack);
   player.addEventListener('state', paintState);
   player.addEventListener('time', (e) => paintTime(e.detail));
@@ -278,8 +307,8 @@ function start() {
     navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
     let swReloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (swReloaded || sessionStorage.getItem('upze2-sw-v16')) return;
-      swReloaded = true; sessionStorage.setItem('upze2-sw-v16', '1'); location.reload();
+      if (swReloaded || sessionStorage.getItem('upze2-sw-v18')) return;
+      swReloaded = true; sessionStorage.setItem('upze2-sw-v18', '1'); location.reload();
     });
   }
 }
