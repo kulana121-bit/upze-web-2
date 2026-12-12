@@ -1,16 +1,16 @@
 // UpZe Web: shell, router, mini player / Orb dock, click delegation and keyboard shortcuts.
-import * as S from './store.js?v=18';
-import { icon } from './icons.js?v=18';
-import { player } from './player.js?v=18';
-import * as V from './views.js?v=18';
-import * as H from './home.js?v=18';
-import * as NP from './nowplaying.js?v=18';
+import * as S from './store.js?v=19';
+import { icon } from './icons.js?v=19';
+import { player } from './player.js?v=19';
+import * as V from './views.js?v=19';
+import * as H from './home.js?v=19';
+import * as NP from './nowplaying.js?v=19';
 import {
   $, esc, img, fmt, listOf, openItem, trackMenu, toast, prompt, confirmDialog, pickPlaylist, go, closeMenus,
   applyTheme, artColors, resetRegistry, startRadio, downloadAllFlow,
-} from './ui.js?v=18';
-import { localFilesToTracks } from './extras.js?v=18';
-import * as DL from './downloads.js?v=18';
+} from './ui.js?v=19';
+import { localFilesToTracks } from './extras.js?v=19';
+import * as DL from './downloads.js?v=19';
 
 const TABS = [
   ['home', 'Home', '#/home'], ['explore', 'Explore', '#/explore'], ['search', 'Search', '#/search'],
@@ -145,7 +145,7 @@ async function onClick(e) {
     e.stopPropagation(); const [l, i] = x.dataset.play.split(':'); const list = listOf(l); const it = list[+i];
     if (it?.kind === 'local') return playLocal(it);
     if (it && (it.kind === 'song' || it.kind === 'video')) return openItem(it, list);
-    if (it) { try { const { page } = await import('./api.js?v=18'); const p = await page(it.id); player.playList(p.tracks || [], 0, { context: { title: p.title } }); } catch (err) { toast(err.message); } }
+    if (it) { try { const { page } = await import('./api.js?v=19'); const p = await page(it.id); player.playList(p.tracks || [], 0, { context: { title: p.title } }); } catch (err) { toast(err.message); } }
     return;
   }
   if ((x = t('[data-see-all]'))) return H.openShelf(x.dataset.title, listOf(x.dataset.seeAll), x.dataset.sub || '');
