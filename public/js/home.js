@@ -1,15 +1,15 @@
 // Home (Focus Bento, HomeSpotlight.kt), Explore (Browse, Explore.kt), Library (Library.kt), Albums & artists, Your
 // stats (WrappedScreen.kt) and "See all" shelves — laid out like the Android app, light on the browser.
-import * as api from './api.js?v=18';
-import * as S from './store.js?v=18';
-import * as L from './logic.js?v=18';
-import { icon } from './icons.js?v=18';
-import { player } from './player.js?v=18';
+import * as api from './api.js?v=19';
+import * as S from './store.js?v=19';
+import * as L from './logic.js?v=19';
+import { icon } from './icons.js?v=19';
+import { player } from './player.js?v=19';
 import {
   $, esc, img, imgBig, fmt, reg, listOf, cardRow, quickPicks, shelf, skeleton, emptyState, card, trackRow, tracksBlock,
   toast, go, applyTheme, artColors, dialog, menu, prompt,
-} from './ui.js?v=18';
-import { nextToken, currentToken } from './views.js?v=18';
+} from './ui.js?v=19';
+import { nextToken, currentToken } from './views.js?v=19';
 
 const view = () => $('#view');
 const isTrack = (x) => x && (x.kind === 'song' || x.kind === 'video');
@@ -120,7 +120,7 @@ function wireDeck() {
   });
   row.addEventListener('contextmenu', (e) => {
     const c = e.target.closest('[data-deck]'); if (!c) return; e.preventDefault();
-    const [l, i] = c.dataset.deck.split(':'); const list = listOf(l); import('./ui.js?v=18').then((u) => u.trackMenu(c, list[+i], { list, index: +i }));
+    const [l, i] = c.dataset.deck.split(':'); const list = listOf(l); import('./ui.js?v=19').then((u) => u.trackMenu(c, list[+i], { list, index: +i }));
   });
 }
 /** Repaints the deck's play state in place (no re-render, the scroll position stays). */
@@ -473,7 +473,7 @@ export async function library() {
     ]);
   }));
   v.querySelector('[data-queues]')?.addEventListener('click', queuesDialog);
-  const DL = await import('./downloads.js?v=18');
+  const DL = await import('./downloads.js?v=19');
   const n = (await DL.listDownloads().catch(() => [])).length;
   if (alive(t)) { const el = v.querySelector('[data-dlcount] [data-sub]'); if (el) el.textContent = count(n, 'song'); }
 }
