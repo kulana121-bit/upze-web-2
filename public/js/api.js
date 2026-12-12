@@ -3,30 +3,40 @@
 // public Piped instances as fallback when Invidious is down or slow.
 // Same return shapes as server.js /api/*, so the rest of the app is unchanged.
 // (The original server.js + lib/ are still in the repo for local use.)
-import { settings } from './store.js?v=18';
+import { settings } from './store.js?v=19';
 
 const SAAVN = ['https://saavnx.vercel.app/api', 'https://saavn.sumit.co/api', 'https://jiosaavn-api-privatecvc2.vercel.app'];
 const YT = 'https://yt.chocolatemoo53.com';
 const PIPED = ['https://pipedapi.ducks.party', 'https://api.piped.private.coffee'];
 const _cache = new Map();
+const _inflight = new Map();
 async function cached(key, ttl, fn) {
   const hit = _cache.get(key);
   if (hit && Date.now() - hit.at < ttl) return hit.v;
-  const v = await fn();
-  _cache.set(key, { at: Date.now(), v });
-  if (_cache.size > 80) _cache.delete(_cache.keys().next().value);
-  return v;
+  // Share one in-flight request: audio + video resolving together must not
+  // fetch the same backend twice.
+  if (_inflight.has(key)) return _inflight.get(key);
+  const p = (async () => {
+    const v = await fn();
+    _cache.set(key, { at: Date.now(), v });
+    if (_cache.size > 80) _cache.delete(_cache.keys().next().value);
+    return v;
+  })();
+  _inflight.set(key, p);
+  try { return await p; } finally { _inflight.delete(key); }
 }
 const dec = (s) => String(s ?? '').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'")
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
-async function getJson(url, timeoutMs) {
-  const ctl = timeoutMs ? new AbortController() : null;
-  const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
+async function getJson(url, timeoutMs, outerSignal) {
+  const ctl = (timeoutMs || outerSignal) ? new AbortController() : null;
+  const timer = ctl && timeoutMs ? setTimeout(() => ctl.abort(), timeoutMs) : null;
+  const onAbort = () => ctl?.abort();
+  if (outerSignal) { if (outerSignal.aborted) ctl?.abort(); else outerSignal.addEventListener('abort', onAbort, { once: true }); }
   try {
     const r = await fetch(url, { headers: { Accept: 'application/json' }, signal: ctl?.signal });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return await r.json();
-  } finally { if (timer) clearTimeout(timer); }
+  } finally { if (timer) clearTimeout(timer); if (outerSignal) outerSignal.removeEventListener('abort', onAbort); }
 }
 async function saavn(path) {
   let err;
@@ -300,33 +310,72 @@ function pipedDetails(d) {
   return finishDetails(audio, vids, (d.relatedStreams || []).map(pipedTrack));
 }
 const _ytDetails = new Map();
+const _ytDetailsInflight = new Map();
 async function ytDetails(videoId, usable) {
   const hit = _ytDetails.get(videoId);
-  const fresh = hit && Date.now() - hit.at < 10 * 60e3;
+  const fresh = hit && Date.now() - hit.at < 30 * 60e3;
   if (fresh && usable(hit.data)) return hit.data;
-  try {
-    return await ytTry('streams', async (b) => {
-      // A fresh cached copy that isn't usable for this job means its backend
-      // already answered — go straight to the next backend instead of re-asking.
-      if (fresh && b.id === hit.backend) throw new Error('Cached copy not usable for this');
-      const d = isPiped(b)
-        ? await getJson(b.base + '/streams/' + videoId, 10000)
-        : await getJson(b.base + '/api/v1/videos/' + videoId, 8000);
-      const data = isPiped(b) ? pipedDetails(d) : invDetails(d);
-      if (!usable(data)) throw new Error('No usable streams');
-      const merged = hit ? {
-        audio: data.audio.length ? data.audio : hit.data.audio,
-        video: data.video.length ? data.video : hit.data.video,
-        muxedUrl: data.muxedUrl || hit.data.muxedUrl,
-        related: data.related.length ? data.related : hit.data.related,
-      } : data;
-      _ytDetails.set(videoId, { at: Date.now(), backend: b.id, data: merged });
-      return merged;
-    });
-  } catch (e) {
+  // One shared fetch per video: ytStream + ytVideo + related resolving together
+  // ride the same request instead of queueing three backend round-trips.
+  if (_ytDetailsInflight.has(videoId)) {
+    const data = await _ytDetailsInflight.get(videoId).catch(() => null);
+    if (data && usable(data)) return data;
     if (hit && usable(hit.data)) return hit.data;
-    throw e;
+    // Shared fetch answered but not usable for this job — fall through and ask again.
   }
+  const job = ytDetailsRace(videoId, usable, hit, fresh);
+  _ytDetailsInflight.set(videoId, job);
+  try { return await job; }
+  catch (e) { if (hit && usable(hit.data)) return hit.data; throw e; }
+  finally { if (_ytDetailsInflight.get(videoId) === job) _ytDetailsInflight.delete(videoId); }
+}
+// Hedged race: preferred backend starts at once; the others join after 700 ms if
+// it hasn't answered. First usable answer wins and the rest are aborted — a slow
+// Invidious no longer taxes video start with its full 8 s timeout before Piped
+// even gets asked (measured 2026-12-12: Invidious ~1.35 s, Piped ~1.2-2.2 s).
+async function ytDetailsRace(videoId, usable, hit, fresh) {
+  const order = ytOrder('streams').filter((b) => !(fresh && b.id === hit?.backend));
+  const backends = order.length ? order : ytOrder('streams');
+  return await new Promise((resolve, reject) => {
+    let settled = false, started = 0, failed = 0, lastErr = null;
+    const ctls = [];
+    const timers = [];
+    const finish = (fn, v) => { if (settled) return; settled = true; timers.forEach(clearTimeout); ctls.forEach((c) => { try { c.abort(); } catch {} }); fn(v); };
+    const launch = (b) => {
+      if (settled) return;
+      started++;
+      const ctl = new AbortController(); ctls.push(ctl);
+      (async () => {
+        const d = isPiped(b)
+          ? await getJson(b.base + '/streams/' + videoId, 6000, ctl.signal)
+          : await getJson(b.base + '/api/v1/videos/' + videoId, 6000, ctl.signal);
+        const data = isPiped(b) ? pipedDetails(d) : invDetails(d);
+        if (!usable(data)) throw new Error('No usable streams');
+        const merged = hit ? {
+          audio: data.audio.length ? data.audio : hit.data.audio,
+          video: data.video.length ? data.video : hit.data.video,
+          muxedUrl: data.muxedUrl || hit.data.muxedUrl,
+          related: data.related.length ? data.related : hit.data.related,
+        } : data;
+        _ytDetails.set(videoId, { at: Date.now(), backend: b.id, data: merged });
+        _ytWorking.set('streams', { id: b.id, at: Date.now() });
+        finish(resolve, merged);
+      })().catch((e) => {
+        if (settled) return;
+        lastErr = e; failed++;
+        // A failure launches the next backend immediately instead of waiting out the hedge.
+        if (started < backends.length) launch(backends[started]);
+        else if (failed >= backends.length) finish(reject, lastErr || new Error('YouTube unavailable'));
+      });
+    };
+    launch(backends[0]);
+    backends.slice(1).forEach((b, i) => timers.push(setTimeout(() => { if (started <= i + 1) launch(b); }, 700 * (i + 1))));
+  });
+}
+/** Warm the stream cache for a video (next track / video mode) without playing it. */
+export function prefetchYt(videoId) {
+  if (!videoId) return;
+  ytDetails(videoId, (x) => x.video.length > 0 || x.audio.length > 0).catch(() => {});
 }
 export async function related(id) {
   if (id.startsWith('yt:')) {
@@ -386,9 +435,13 @@ export async function ytVideo(videoId) {
 }
 export async function match(t, to) {
   const q = (t.title + ' ' + (t.artist || '').split(',')[0]).trim();
-  if (to === 'yt') { const r = await ytSearch(q); return { track: r.songs[0] || null }; }
-  const r = await jsSearch(q);
-  return { track: r.songs[0] || null };
+  // Cached: Song|Video on a JioSaavn song needs the YouTube match every time —
+  // re-searching it was seconds of the video-start wait.
+  return cached('match:' + to + ':' + q.toLowerCase(), 30 * 60e3, async () => {
+    if (to === 'yt') { const r = await ytSearch(q); return { track: r.songs[0] || null }; }
+    const r = await jsSearch(q);
+    return { track: r.songs[0] || null };
+  });
 }
 
 /** Synced lyrics from LRCLIB (free, open, no key; it allows browser requests directly). */
