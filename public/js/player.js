@@ -4,11 +4,11 @@
 //  - YouTube Music songs: direct audio stream in a plain <audio> element (background play).
 //    The official embedded iframe player is NOT used anywhere — it stops in background.
 // Like the app's router (Routing.kt), a song that can't play on its source fails over to a match on the other one.
-import * as api from './api.js?v=18';
-import { settings, setSetting, addHistory, recordStart, saveSession, loadSession, lean, statsList, likedList, historyList, blockedData } from './store.js?v=18';
-import * as L from './logic.js?v=18';
-import { downloadUrl } from './downloads.js?v=18';
-import { fetchSegments, segmentAt, fadeVolumes } from './playerfx.js?v=18';
+import * as api from './api.js?v=19';
+import { settings, setSetting, addHistory, recordStart, saveSession, loadSession, lean, statsList, likedList, historyList, blockedData } from './store.js?v=19';
+import * as L from './logic.js?v=19';
+import { downloadUrl } from './downloads.js?v=19';
+import { fetchSegments, segmentAt, fadeVolumes } from './playerfx.js?v=19';
 
 const EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const EQ_PRESETS = {
@@ -143,6 +143,9 @@ class Player extends EventTarget {
     this.error = null; this.buffering = true; this.via = null; this._counted = null;
     if (this._startedFor !== t.id + ':' + this.index) { this._startedFor = t.id + ':' + this.index; if (autoplay) recordStart(t); }
     this.emit('track'); this.emit('state');
+    // Video resolves IN PARALLEL with audio, not after it — waiting for the song
+    // to start before even asking for the picture was most of the video delay.
+    if (this.videoMode) this._loadVideo();
     try {
       const offline = t.src === 'local' && t.localUrl ? t.localUrl : await downloadUrl(t.id).catch(() => null);
       if (seq !== this._seq) return;
@@ -176,7 +179,6 @@ class Player extends EventTarget {
     this._media();
     this._persist();
     this._prepareNext();
-    if (this.videoMode) this._loadVideo();
   }
 
   /** Infinite play + fast next: top the queue up BEFORE it runs out, and warm the next stream. */
@@ -198,7 +200,10 @@ class Player extends EventTarget {
   }
   _preloadNext() {
     const n = this.queue[this.index + 1];
-    if (!n || this.backend === 'spare' || this._xfade) return;
+    if (!n) return;
+    // Warm next song's video streams too, so Song|Video is instant on track change.
+    if (this.videoMode && n.videoId) api.prefetchYt(n.videoId);
+    if (this.backend === 'spare' || this._xfade) return;
     if (this._spareFor === n.id) return;
     this._nextUrl(n).then((url) => {
       if (!url || this.queue[this.index + 1]?.id !== n.id || this._xfade) return;
@@ -575,54 +580,110 @@ class Player extends EventTarget {
     const alt = await api.match(t, 'yt').then((r) => r.track).catch(() => null);
     return alt?.videoId || null;
   }
-  _pickRendition() {
+  _targetHeight() {
+    if (settings.videoQuality !== 'auto') return +settings.videoQuality;
+    const c = navigator.connection;
+    if (c?.saveData || /(^|-)2g$/.test(c?.effectiveType || '')) return 360;
+    if (c?.effectiveType === '3g') return 480;
+    return 720;
+  }
+  _pickRendition(maxH) {
     const list = this.videoRenditions;
     if (!list.length) return null;
-    const want = settings.videoQuality === 'auto' ? (navigator.connection?.saveData ? 360 : 720) : +settings.videoQuality;
+    const want = maxH || this._targetHeight();
     return [...list].reverse().find((r) => r.height <= want) || list[0];
   }
   async _loadVideo() {
     const t = this.current; const el = this.videoEl;
     if (!t || !el || !this.videoMode) return;
     if (!(t.src === 'yt' || t.kind === 'video' || t.videoId)) return; // audio song: normal player only
+    if (this._videoFor === t.id && el.src) return; // already showing this song
     const seq = this._seq;
+    // Poster instantly, before any network: the stage never sits black.
+    if (t.art) { try { el.poster = t.art; } catch {} }
+    el.preload = 'auto'; el.muted = true; el.playsInline = true;
     try {
       const vid = await this._videoIdFor(t);
-      if (!vid || seq !== this._seq || !this.videoMode) return;
+      if (!vid || seq !== this._seq || !this.videoMode || this.current?.id !== t.id) return;
       this.videoRenditions = await api.ytVideo(vid);
-      if (seq !== this._seq || !this.videoMode) return;
-      const r = this._pickRendition();
-      this.videoHeight = r.height; this._videoFor = t.id;
-      el.src = r.url; el.muted = true; el.playsInline = true;
-      const kick = () => { try { el.currentTime = this.position; } catch {} if (this.playing && !document.hidden) el.play().catch(() => {}); };
-      el.addEventListener('loadedmetadata', kick, { once: true });
-      el.addEventListener('canplay', kick, { once: true });
-      kick();
+      if (seq !== this._seq || !this.videoMode || this.current?.id !== t.id) return;
+      const target = this._targetHeight();
+      // Fast start: picture at 360/480 first (a fraction of 720p bytes), then a
+      // seamless upgrade once it is actually playing. Explicit quality is the
+      // upgrade target, save-data stays at 360.
+      const startH = target <= 360 ? 360 : (navigator.connection?.downlink >= 8 ? 480 : 360);
+      const r = this._pickRendition(startH);
+      if (!r) return;
+      this._videoFor = t.id;
+      this._setVideoSrc(r, seq, t);
+      if (r.height < target) this._upgradeVideoLater(target, seq, t);
       this.emit('video');
     } catch (e) {
+      if (seq !== this._seq) return;
       this.emit('toast', "This video can't play right now — song continues");
       this.videoMode = false; setSetting('videoSongMode', 'AUDIO'); this.emit('video');
     }
+  }
+  _setVideoSrc(r, seq, t) {
+    const el = this.videoEl; if (!el || !r) return;
+    this.videoHeight = r.height;
+    el.src = r.url;
+    // Seek only once metadata exists: setting currentTime before that restarts
+    // the fetch as a fresh range request and stalls first frame.
+    const kick = () => {
+      if (seq !== this._seq || this.current?.id !== t.id) return;
+      if (this.position > 1 && Math.abs(el.currentTime - this.position) > 0.4) { try { el.currentTime = this.position; } catch {} }
+      el.playbackRate = settings.speed;
+      if (this.playing && !document.hidden) el.play().catch(() => {});
+    };
+    el.addEventListener('loadedmetadata', kick, { once: true });
+    el.addEventListener('canplay', kick, { once: true });
+    el.load();
+  }
+  _upgradeVideoLater(target, seq, t) {
+    const el = this.videoEl; if (!el) return;
+    let done = false;
+    const tryUpgrade = () => {
+      if (done || seq !== this._seq || !this.videoMode || this.current?.id !== t.id) return;
+      // Only swap once the small picture is genuinely playing and buffered ahead,
+      // so the upgrade never reintroduces a black/buffering stage.
+      const ahead = el.buffered.length ? el.buffered.end(el.buffered.length - 1) - el.currentTime : 0;
+      if (el.paused || el.readyState < 3 || ahead < 2) return;
+      const r = this._pickRendition(target);
+      if (!r || r.height <= this.videoHeight) { done = true; return; }
+      done = true;
+      this._setVideoSrc(r, seq, t);
+      this.emit('video');
+    };
+    el.addEventListener('playing', () => setTimeout(tryUpgrade, 1200), { once: true });
+    const iv = setInterval(() => {
+      if (done || seq !== this._seq || !this.videoMode || this.current?.id !== t.id) { clearInterval(iv); return; }
+      tryUpgrade(); if (done) clearInterval(iv);
+    }, 1500);
+    setTimeout(() => clearInterval(iv), 30000);
   }
   async setVideoQuality(q) {
     setSetting('videoQuality', q);
     if (!this.videoMode || !this.videoEl || !this.videoRenditions.length) return;
     const r = this._pickRendition();
-    if (r && r.height !== this.videoHeight) {
-      this.videoHeight = r.height;
-      this.videoEl.src = r.url; this.videoEl.currentTime = this.position;
-      if (this.playing && !document.hidden) this.videoEl.play().catch(() => {});
-    }
+    if (r && r.height !== this.videoHeight && this.current) this._setVideoSrc(r, this._seq, this.current);
     this.emit('video');
   }
   _syncVideo() {
     const el = this.videoEl;
     if (!this.videoMode || !el || !el.src) return;
     if (document.hidden) { if (!el.paused) el.pause(); return; } // audio continues in background
-    if (this.playing && el.paused) el.play().catch(() => {});
+    if (this.playing && el.paused && el.readyState >= 2) el.play().catch(() => {});
     if (!this.playing && !el.paused) el.pause();
+    // Hard-seek at most once a second and never while buffering/seeking: the old
+    // every-tick (200 ms) seek restarted the buffer forever, so the picture
+    // could take ages to appear even after the stream had arrived.
+    const now = Date.now();
     const drift = Math.abs(el.currentTime - this.position);
-    if (drift > 0.4) el.currentTime = this.position;
+    if (drift > 0.6 && el.readyState >= 2 && !el.seeking && now - (this._lastVideoSeek || 0) > 1000) {
+      this._lastVideoSeek = now;
+      try { el.currentTime = this.position; } catch {}
+    }
     el.playbackRate = settings.speed;
   }
 
