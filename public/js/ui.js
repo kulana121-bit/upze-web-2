@@ -1,9 +1,9 @@
 // Small UI toolkit: escaping, rows and cards, menus, dialogs, toast, and the artwork-driven colour scheme.
-import { icon } from './icons.js?v=16';
-import { player } from './player.js?v=16';
-import * as S from './store.js?v=16';
-import * as DL from './downloads.js?v=16';
-import { shareTrack, THEME_PRESETS } from './extras.js?v=16';
+import { icon } from './icons.js?v=18';
+import { player } from './player.js?v=18';
+import * as S from './store.js?v=18';
+import * as DL from './downloads.js?v=18';
+import { shareTrack, THEME_PRESETS } from './extras.js?v=18';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -54,8 +54,10 @@ export function card(item, list, i) {
     <div class="t">${esc(item.title)}</div><div class="s">${esc(sub)}</div></div>`;
 }
 
-export function shelf(title, inner, { sub = '', actions = '' } = {}) {
-  return `<section class="shelf"><div class="shelf-h"><div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}<h2>${esc(title)}</h2></div><div class="act">${actions}</div></div>${inner}</section>`;
+/** Section header like SpotlightHeader: 20 px bold title, one-line subtitle under it, a quiet "See all ›". */
+export function shelf(title, inner, { sub = '', actions = '', all = '', allTitle = '', allSub = '' } = {}) {
+  const see = all ? `<button class="seeall" data-see-all="${all}" data-title="${esc(allTitle || title)}" data-sub="${esc(allSub || '')}">See all${icon('keyboard_arrow_right')}</button>` : '';
+  return `<section class="shelf"><div class="shelf-h"><div style="min-width:0"><h2 class="ell">${esc(title)}</h2>${sub ? `<div class="sub ell">${esc(sub)}</div>` : ''}</div><div class="act">${actions}${see}</div></div>${inner}</section>`;
 }
 
 export function cardRow(items) {
@@ -98,49 +100,80 @@ export function toast(msg, action) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), action ? 5000 : 2600);
 }
 
-// ---- popup menu -----------------------------------------------------------------------------------------------------
+// ---- popup menu (PopMenu.kt: floating window next to the tap, header strip, chip row, actions) -----------------------
 export function closeMenus() { $$('.menu, .scrim.menu-scrim').forEach((e) => e.remove()); }
-export function menu(anchor, entries, header = '') {
+export function menu(anchor, entries, header = '', chips = []) {
   closeMenus();
   const scrim = document.createElement('div'); scrim.className = 'scrim menu-scrim'; scrim.style.background = 'transparent';
   scrim.onclick = closeMenus; document.body.appendChild(scrim);
   const m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu');
-  m.innerHTML = header + entries.map((e, i) => (e === '-' ? '<hr>' : `<button data-i="${i}" role="menuitem">${icon(e.icon)}<span>${esc(e.label)}</span></button>`)).join('');
+  m.innerHTML = header + (chips.length ? `<div class="mchips">${chips.map((c, i) => `<button class="mchip ${c.on ? 'on' : ''}" data-c="${i}">${icon(c.icon, !!c.on)}<span>${esc(c.label)}</span></button>`).join('')}</div>` : '')
+    + entries.map((e, i) => (e === '-' ? '<hr>' : `<button data-i="${i}" role="menuitem">${icon(e.icon)}<span>${esc(e.label)}</span>${e.trailing ? `<small>${esc(e.trailing)}</small>` : ''}</button>`)).join('');
   document.body.appendChild(m);
-  m.addEventListener('click', (ev) => { const b = ev.target.closest('button[data-i]'); if (!b) return; closeMenus(); entries[+b.dataset.i].run(); });
+  m.addEventListener('click', (ev) => {
+    const c = ev.target.closest('[data-c]'); if (c) { closeMenus(); chips[+c.dataset.c].run(); return; }
+    const b = ev.target.closest('button[data-i]'); if (!b) return; closeMenus(); entries[+b.dataset.i].run();
+  });
   const r = anchor?.getBoundingClientRect?.() || { left: innerWidth / 2, bottom: innerHeight / 2, top: innerHeight / 2, right: innerWidth / 2 };
   const w = m.offsetWidth; const h = m.offsetHeight;
   let x = Math.min(r.right - w, innerWidth - w - 8); x = Math.max(8, x);
   let y = r.bottom + 6; if (y + h > innerHeight - 8) y = Math.max(8, r.top - h - 6);
   m.style.left = x + 'px'; m.style.top = y + 'px';
-  m.querySelector('button')?.focus();
+  m.querySelector('button')?.focus({ preventScroll: true });
 }
 
-export function trackMenu(anchor, t, extra = []) {
-  const liked = S.isLiked(t.id);
+const mainArtist = (t) => String(t.artist || '').split(/\s*(?:,|&|\sfeat\.?\s|\sft\.?\s|\sx\s)\s*/i)[0].trim();
+const artistKey = (t) => mainArtist(t).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, '').trim();
+
+/**
+ * The song menu (ContextMenus.kt listMenuItems): header strip, Like · Download · Share chips, then Play from here /
+ * Play only this / Shuffle the list, Play next, Add to queue, Add to playlist, radio, Pin to Home, Go to artist /
+ * album, and Not interested / Don't recommend this artist.
+ */
+export function trackMenu(anchor, t, opts = {}) {
+  if (Array.isArray(opts)) opts = { extra: opts };
+  const { list = null, index = -1, extra = [] } = opts;
+  const liked = S.isLiked(t.id); const isCur = player.current?.id === t.id;
   const artist = t.artists?.find((a) => a.id);
-  const entries = [
-    { icon: 'queue_play_next', label: 'Play next', run: () => { player.playNext(t); toast('Plays next'); } },
-    { icon: 'queue_music', label: 'Add to queue', run: () => { player.addToQueue(t); toast('Added to queue'); } },
-    { icon: 'all_inclusive', label: 'Start radio', run: () => startRadio(t) },
-    '-',
-    { icon: 'favorite', label: liked ? 'Remove from Liked' : 'Add to Liked', run: () => toast(S.toggleLike(t) ? 'Added to Liked songs' : 'Removed from Liked songs') },
-    { icon: 'playlist_add', label: 'Add to playlist…', run: () => pickPlaylist([t]) },
-    ...(artist ? [{ icon: 'person', label: `Go to ${artist.name}`, run: () => go('#/page/' + encodeURIComponent(artist.id)) }] : []),
-    ...(t.albumId ? [{ icon: 'album', label: 'Go to album', run: () => go('#/page/' + encodeURIComponent(t.albumId)) }] : []),
-    { icon: 'download', label: 'Download for offline', run: () => downloadFlow(t) },
+  const songs = (list || []).filter((x) => x && (x.kind === 'song' || x.kind === 'video' || x.src === 'local'));
+  const at = songs.indexOf(t);
+  const entries = [];
+  if (songs.length > 1 && at >= 0) entries.push({ icon: 'playlist_play', label: 'Play from here', trailing: `${songs.length - at} songs`, run: () => player.playList(songs, at) });
+  if (songs.length > 1) entries.push({ icon: 'play_arrow', label: 'Play only this song', run: () => player.playList([t], 0) });
+  if (songs.length > 2) entries.push({ icon: 'shuffle', label: 'Shuffle the list', run: () => player.playList(songs, 0, { shuffle: true }) });
+  if (entries.length) entries.push('-');
+  if (!isCur) entries.push({ icon: 'queue_play_next', label: 'Play next', run: () => { player.playNext(t); toast('Plays next'); } });
+  entries.push({ icon: 'queue_music', label: 'Add to queue', run: () => { player.addToQueue(t); toast('Added to queue'); } });
+  entries.push({ icon: 'playlist_add', label: 'Add to playlist', run: () => pickPlaylist([t]) });
+  if (t.src !== 'local') entries.push({ icon: 'all_inclusive', label: 'Start radio from this song', run: () => startRadio(t) });
+  if (t.src !== 'local') entries.push({ icon: S.isPinned(t.id) ? 'push_pin_f' : 'push_pin', label: S.isPinned(t.id) ? 'Unpin from Home' : 'Pin to Home', run: () => toast(S.togglePin(t) ? 'Pinned to your Home' : 'Unpinned from Home') });
+  if (artist) entries.push({ icon: 'person', label: 'Go to artist', run: () => go('#/page/' + encodeURIComponent(artist.id)) });
+  if (t.albumId) entries.push({ icon: 'album', label: 'Go to album', run: () => go('#/page/' + encodeURIComponent(t.albumId)) });
+  if (extra.length) entries.push('-', ...extra.filter((e) => e !== '-'));
+  if (t.src !== 'local') {
+    entries.push('-');
+    entries.push({ icon: 'block', label: 'Not interested', run: () => { S.blockSong(t); toast('Got it. It won\u2019t be recommended', { label: 'Undo', run: () => S.unblock('song', t.id) }); if (isCur && player.queue.length > player.index + 1) player.next(); } });
+    const k = artistKey(t);
+    if (k) entries.push({ icon: 'person_remove', label: "Don't recommend this artist", run: () => { S.blockArtist(k, mainArtist(t)); toast(`We won't recommend ${mainArtist(t)}`, { label: 'Undo', run: () => S.unblock('artist', k) }); } });
+  }
+  const caption = at >= 0 && songs.length > 1 ? `Song ${at + 1} of ${songs.length} · ${t.artist}` : t.artist;
+  const chips = [
+    { icon: 'favorite', on: liked, label: liked ? 'Liked' : 'Like', run: () => toast(S.toggleLike(t) ? 'Added to Liked songs' : 'Removed from Liked songs') },
+    ...(t.src !== 'local' ? [{ icon: t.downloaded ? 'check' : 'download', on: !!t.downloaded, label: t.downloaded ? 'Saved' : 'Download', run: () => (t.downloaded ? toast('Already downloaded') : downloadFlow(t)) }] : []),
     { icon: 'share', label: 'Share', run: async () => { const r = await shareTrack(t).catch(() => 'copied'); toast(r === 'shared' ? 'Shared' : 'Link copied'); } },
-    ...extra,
   ];
-  menu(anchor, entries, `<div class="mh"><img src="${img(t.art)}" alt=""><div style="min-width:0"><div class="ell" style="font-weight:600">${esc(t.title)}</div><div class="ell dim" style="font-size:13px">${esc(t.artist)}</div></div></div>`);
+  menu(anchor, entries, `<div class="mh"><img src="${img(t.art)}" alt=""><div style="min-width:0"><div class="ell" style="font-weight:600">${esc(t.title)}</div><div class="ell dim" style="font-size:13px">${esc(caption)}</div></div></div>`, chips);
 }
 
 export async function startRadio(t) {
-  const { related } = await import('./api.js?v=16');
+  const { related } = await import('./api.js?v=18');
   toast('Starting radio…');
   try {
     const r = await related(t.id);
-    player.playList([t, ...(r.tracks || [])], 0, { context: { title: `${t.title} radio` } });
+    const bl = S.blockedData();
+    const ak = (x) => artistKey(x);
+    const rest = (r.tracks || []).filter((x) => x.id !== t.id && !bl.songs.includes(x.id) && !bl.artists.includes(ak(x)));
+    player.playList([t, ...rest], 0, { context: { title: `${t.title} radio` } });
   } catch (e) { toast(e.message); }
 }
 
@@ -153,15 +186,15 @@ export async function downloadFlow(t) {
     const onProgress = (f) => { const pc = Math.round((typeof f === 'number' ? f : f?.ratio ?? f?.fraction ?? 0) * 100); if (pc >= last + 25 && pc < 100) { last = pc; toast(`Downloading ${t.title}… ${pc}%`); } };
     if (t.src === 'js') {
       let track = t;
-      if (!t.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js?v=16'); const st = await stream(t.id); track = { ...t, urls: [{ q: st.kbps || 320, url: st.url }] }; }
+      if (!t.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js?v=18'); const st = await stream(t.id); track = { ...t, urls: [{ q: st.kbps || 320, url: st.url }] }; }
       await DL.downloadTrack(track, { onProgress });
     } else if (t.src === 'local') { toast('Local file is already on this device'); return false; }
     else {
-      const { match } = await import('./api.js?v=16');
+      const { match } = await import('./api.js?v=18');
       const alt = await match(t, 'js').then((r) => r.track).catch(() => null);
       if (!alt) { toast("Couldn't download: no JioSaavn match for this YouTube song"); return false; }
       let track = alt;
-      if (!alt.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js?v=16'); const st = await stream(alt.id); track = { ...alt, urls: [{ q: st.kbps || 320, url: st.url }] }; }
+      if (!alt.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js?v=18'); const st = await stream(alt.id); track = { ...alt, urls: [{ q: st.kbps || 320, url: st.url }] }; }
       await DL.downloadTrack({ ...track, id: t.id, title: t.title, artist: t.artist, artists: t.artists, art: t.art, videoId: t.videoId, src: t.src, kind: t.kind }, { onProgress });
     }
     toast(`Downloaded ${t.title}`);
@@ -284,7 +317,9 @@ export function applyTheme(colors) {
   root.dataset.motion = S.settings.reduceMotion ? 'reduce' : '';
   root.style.setProperty('--rs', S.settings.corners);
   const st = root.style;
-  ['--canvas', '--s1', '--s2', '--s3', '--accent', '--on-accent', '--accent-c', '--text2'].forEach((v) => st.removeProperty(v));
+  ['--canvas', '--s1', '--s2', '--s3', '--accent', '--on-accent', '--accent-c', '--text2', '--seed'].forEach((v) => st.removeProperty(v));
+  // The player's stage tone follows the artwork always (AuraPlayer bgSeed), whatever the app's colour setting.
+  if (colors) st.setProperty('--seed', `hsl(${Math.round(colors.h * 360)} ${Math.round(Math.max(0.3, Math.min(0.7, colors.s + 0.12)) * 100)}% 46%)`);
   const preset = THEME_PRESETS.find((x) => x.id === S.settings.themePreset);
   if (preset) {
     root.dataset.theme = preset.settings?.theme === 'light' ? 'light' : 'dark';
