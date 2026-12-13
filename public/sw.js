@@ -1,7 +1,7 @@
 // Caches the app shell so UpZe opens instantly (and installs as an app). Music and API data are never cached here.
-const CACHE = 'upze-web2-v21';
-const SHELL = ['./', 'index.html', 'app.css?v=21', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-64.png',
-  'js/app.js?v=21', 'js/api.js?v=21', 'js/icons.js?v=21', 'js/nowplaying.js?v=21', 'js/player.js?v=21', 'js/store.js?v=21', 'js/ui.js?v=21', 'js/views.js?v=21', 'js/downloads.js?v=21', 'js/playerfx.js?v=21', 'js/extras.js?v=21', 'js/logic.js?v=21', 'js/home.js?v=21',
+const CACHE = 'upze-web2-v22';
+const SHELL = ['./', 'index.html', 'app.css?v=22', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-64.png',
+  'js/app.js?v=22', 'js/api.js?v=22', 'js/icons.js?v=22', 'js/nowplaying.js?v=22', 'js/player.js?v=22', 'js/store.js?v=22', 'js/ui.js?v=22', 'js/views.js?v=22', 'js/downloads.js?v=22', 'js/playerfx.js?v=22', 'js/extras.js?v=22', 'js/logic.js?v=22', 'js/home.js?v=22',
   'fonts/inter_regular.ttf', 'fonts/inter_medium.ttf', 'fonts/inter_semibold.ttf', 'fonts/inter_bold.ttf'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

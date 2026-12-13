@@ -1,15 +1,15 @@
 // Home (Focus Bento, HomeSpotlight.kt), Explore (Browse, Explore.kt), Library (Library.kt), Albums & artists, Your
 // stats (WrappedScreen.kt) and "See all" shelves — laid out like the Android app, light on the browser.
-import * as api from './api.js?v=21';
-import * as S from './store.js?v=21';
-import * as L from './logic.js?v=21';
-import { icon } from './icons.js?v=21';
-import { player } from './player.js?v=21';
+import * as api from './api.js?v=22';
+import * as S from './store.js?v=22';
+import * as L from './logic.js?v=22';
+import { icon } from './icons.js?v=22';
+import { player } from './player.js?v=22';
 import {
   $, esc, img, imgBig, fmt, reg, listOf, cardRow, quickPicks, shelf, skeleton, emptyState, card, trackRow, tracksBlock,
   toast, go, applyTheme, artColors, dialog, menu, prompt,
-} from './ui.js?v=21';
-import { nextToken, currentToken } from './views.js?v=21';
+} from './ui.js?v=22';
+import { nextToken, currentToken } from './views.js?v=22';
 
 const view = () => $('#view');
 const isTrack = (x) => x && (x.kind === 'song' || x.kind === 'video');
@@ -19,7 +19,21 @@ const alive = (t) => t === token && t === currentToken();
 const errorBlock = (e) => emptyState('cloud_off', "Couldn't load this", e?.message || String(e), '<button class="btn tonal" data-retry>Retry</button>');
 // Same song from two sources has two ids, so dedupe on the recording (title + main artist) too —
 // Home shelves were showing e.g. "Tum Hi Ho" three times (audit 2026-12-12).
-const dedupe = (list) => { const seen = new Set(); return list.filter((t) => { if (!t) return false; const keys = [t.id, isTrack(t) && t.title ? 'rec:' + L.recKey(t) : null].filter(Boolean); if (keys.some((k) => seen.has(k))) return false; keys.forEach((k) => seen.add(k)); return true; }); };
+// Shelf dedupe keys: id + recording (title + ALL artists sorted, so credit order
+// "A, B" vs "B, A" still matches) + title+exact duration (same recording listed
+// under two albums). recKey alone missed reordered credits (audit 2026-12-13).
+const shelfKeys = (t) => {
+  const keys = [t.id];
+  if (isTrack(t) && t.title) {
+    const tk = L.titleKey(t.title);
+    if (tk) {
+      keys.push('rec2:' + tk + '|' + L.artistKeys(t.artist).sort().join(','));
+      if (t.duration) keys.push('recd:' + tk + '|' + t.duration);
+    }
+  }
+  return keys.filter(Boolean);
+};
+const dedupe = (list) => { const seen = new Set(); return list.filter((t) => { if (!t) return false; const keys = shelfKeys(t); if (keys.some((k) => seen.has(k))) return false; keys.forEach((k) => seen.add(k)); return true; }); };
 
 // ---- "See all" for any song shelf ------------------------------------------------------------------------------------
 let shelfStash = null;
@@ -122,7 +136,7 @@ function wireDeck() {
   });
   row.addEventListener('contextmenu', (e) => {
     const c = e.target.closest('[data-deck]'); if (!c) return; e.preventDefault();
-    const [l, i] = c.dataset.deck.split(':'); const list = listOf(l); import('./ui.js?v=21').then((u) => u.trackMenu(c, list[+i], { list, index: +i }));
+    const [l, i] = c.dataset.deck.split(':'); const list = listOf(l); import('./ui.js?v=22').then((u) => u.trackMenu(c, list[+i], { list, index: +i }));
   });
 }
 /** Repaints the deck's play state in place (no re-render, the scroll position stays). */
@@ -476,7 +490,7 @@ export async function library() {
     ]);
   }));
   v.querySelector('[data-queues]')?.addEventListener('click', queuesDialog);
-  const DL = await import('./downloads.js?v=21');
+  const DL = await import('./downloads.js?v=22');
   const n = (await DL.listDownloads().catch(() => [])).length;
   if (alive(t)) { const el = v.querySelector('[data-dlcount] [data-sub]'); if (el) el.textContent = count(n, 'song'); }
 }

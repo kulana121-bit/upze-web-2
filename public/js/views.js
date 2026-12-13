@@ -1,18 +1,33 @@
 // Screens: Home (Spotlight), Explore, Search, Library, collection / artist pages, Liked, History, playlists, Settings.
-import * as api from './api.js?v=21';
-import * as S from './store.js?v=21';
-import { icon } from './icons.js?v=21';
-import { player, EQ_PRESETS, EQ_FREQS } from './player.js?v=21';
+import * as api from './api.js?v=22';
+import * as S from './store.js?v=22';
+import { icon } from './icons.js?v=22';
+import { player, EQ_PRESETS, EQ_FREQS } from './player.js?v=22';
 import {
   $, esc, img, fmt, reg, listOf, tracksBlock, cardRow, quickPicks, shelf, skeleton, emptyState, card, trackRow,
   toast, prompt, confirmDialog, go, openItem, applyTheme, artColors, downloadAllFlow, menu,
-} from './ui.js?v=21';
-import * as DL from './downloads.js?v=21';
-import * as L from './logic.js?v=21';
-import { THEME_PRESETS, voiceSearch, localFilesToTracks, computeStats } from './extras.js?v=21';
+} from './ui.js?v=22';
+import * as DL from './downloads.js?v=22';
+import * as L from './logic.js?v=22';
+import { THEME_PRESETS, voiceSearch, localFilesToTracks, computeStats } from './extras.js?v=22';
 
 const view = () => $('#view');
 const isTrack = (x) => x && (x.kind === 'song' || x.kind === 'video');
+// Shelf dedupe keys: id + recording (title + ALL artists sorted, so credit order
+// "A, B" vs "B, A" still matches) + title+exact duration (same recording listed
+// under two albums). recKey alone missed reordered credits (audit 2026-12-13).
+const shelfKeys = (t) => {
+  const keys = [t.id];
+  if (isTrack(t) && t.title) {
+    const tk = L.titleKey(t.title);
+    if (tk) {
+      keys.push('rec2:' + tk + '|' + L.artistKeys(t.artist).sort().join(','));
+      if (t.duration) keys.push('recd:' + tk + '|' + t.duration);
+    }
+  }
+  return keys.filter(Boolean);
+};
+
 let token = 0; // bumps on every navigation so a slow load never paints over a newer page
 export const nextToken = () => ++token;
 export const currentToken = () => token;
@@ -26,7 +41,7 @@ const errorBlock = (e, retry = true) => emptyState('cloud_off', "Couldn't load t
 /** Feed shelves → HTML; song-only shelves become Quick-picks style when they're the first one. */
 function feedShelves(shelves, { label = '' } = {}) {
   return shelves.map((s) => {
-    const seen = new Set(); s = { ...s, items: s.items.filter((t) => { if (!t) return false; const keys = [t.id, isTrack(t) && t.title ? 'rec:' + L.recKey(t) : null].filter(Boolean); if (keys.some((k) => seen.has(k))) return false; keys.forEach((k) => seen.add(k)); return true; }) };
+    const seen = new Set(); s = { ...s, items: s.items.filter((t) => { if (!t) return false; const keys = shelfKeys(t); if (keys.some((k) => seen.has(k))) return false; keys.forEach((k) => seen.add(k)); return true; }) };
     const songs = s.items.filter(isTrack);
     const sub = label || (s.src === 'js' ? 'JioSaavn' : '');
     if (songs.length === s.items.length && songs.length >= 8 && /quick|mix|picks|songs|trending/i.test(s.title)) {
@@ -502,7 +517,7 @@ function wireSettings(page) {
     artColors(player.current?.art).then(applyTheme);
     settingsPage(page);
   }));
-  v.querySelector('[data-cust-home]')?.addEventListener('click', () => import('./home.js?v=21').then((h) => h.customizeHome()));
+  v.querySelector('[data-cust-home]')?.addEventListener('click', () => import('./home.js?v=22').then((h) => h.customizeHome()));
   v.querySelectorAll('[data-unblock]').forEach((b) => b.addEventListener('click', () => { const [k, ...id] = b.dataset.unblock.split(':'); S.unblock(k, id.join(':')); settingsPage(page); }));
   v.querySelector('[data-reset]')?.addEventListener('click', async () => {
     if (await confirmDialog('Reset UpZe Web?', 'Likes, playlists, follows, history and settings in this browser will be deleted. Export a backup first if you want to keep them.', 'Reset')) S.resetAll();
