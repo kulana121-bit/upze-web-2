@@ -1,15 +1,15 @@
 // Screens: Home (Spotlight), Explore, Search, Library, collection / artist pages, Liked, History, playlists, Settings.
-import * as api from './api.js?v=20';
-import * as S from './store.js?v=20';
-import { icon } from './icons.js?v=20';
-import { player, EQ_PRESETS, EQ_FREQS } from './player.js?v=20';
+import * as api from './api.js?v=21';
+import * as S from './store.js?v=21';
+import { icon } from './icons.js?v=21';
+import { player, EQ_PRESETS, EQ_FREQS } from './player.js?v=21';
 import {
   $, esc, img, fmt, reg, listOf, tracksBlock, cardRow, quickPicks, shelf, skeleton, emptyState, card, trackRow,
   toast, prompt, confirmDialog, go, openItem, applyTheme, artColors, downloadAllFlow, menu,
-} from './ui.js?v=20';
-import * as DL from './downloads.js?v=20';
-import * as L from './logic.js?v=20';
-import { THEME_PRESETS, voiceSearch, localFilesToTracks, computeStats } from './extras.js?v=20';
+} from './ui.js?v=21';
+import * as DL from './downloads.js?v=21';
+import * as L from './logic.js?v=21';
+import { THEME_PRESETS, voiceSearch, localFilesToTracks, computeStats } from './extras.js?v=21';
 
 const view = () => $('#view');
 const isTrack = (x) => x && (x.kind === 'song' || x.kind === 'video');
@@ -26,6 +26,7 @@ const errorBlock = (e, retry = true) => emptyState('cloud_off', "Couldn't load t
 /** Feed shelves → HTML; song-only shelves become Quick-picks style when they're the first one. */
 function feedShelves(shelves, { label = '' } = {}) {
   return shelves.map((s) => {
+    const seen = new Set(); s = { ...s, items: s.items.filter((t) => { if (!t) return false; const keys = [t.id, isTrack(t) && t.title ? 'rec:' + L.recKey(t) : null].filter(Boolean); if (keys.some((k) => seen.has(k))) return false; keys.forEach((k) => seen.add(k)); return true; }) };
     const songs = s.items.filter(isTrack);
     const sub = label || (s.src === 'js' ? 'JioSaavn' : '');
     if (songs.length === s.items.length && songs.length >= 8 && /quick|mix|picks|songs|trending/i.test(s.title)) {
@@ -501,7 +502,7 @@ function wireSettings(page) {
     artColors(player.current?.art).then(applyTheme);
     settingsPage(page);
   }));
-  v.querySelector('[data-cust-home]')?.addEventListener('click', () => import('./home.js?v=20').then((h) => h.customizeHome()));
+  v.querySelector('[data-cust-home]')?.addEventListener('click', () => import('./home.js?v=21').then((h) => h.customizeHome()));
   v.querySelectorAll('[data-unblock]').forEach((b) => b.addEventListener('click', () => { const [k, ...id] = b.dataset.unblock.split(':'); S.unblock(k, id.join(':')); settingsPage(page); }));
   v.querySelector('[data-reset]')?.addEventListener('click', async () => {
     if (await confirmDialog('Reset UpZe Web?', 'Likes, playlists, follows, history and settings in this browser will be deleted. Export a backup first if you want to keep them.', 'Reset')) S.resetAll();
