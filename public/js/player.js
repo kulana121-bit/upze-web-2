@@ -4,9 +4,9 @@
 // No Web Audio graph (no EQ/visualizer), no video, no crossfade deck: a spare
 // element only warms the next stream in the browser cache.
 // A song that can't play on its source fails over to a match on the other one.
-import * as api from './api.js?v=24';
-import { settings, setSetting, addHistory, recordStart, saveSession, loadSession, lean, statsList, likedList, historyList, blockedData } from './store.js?v=24';
-import * as L from './logic.js?v=24';
+import * as api from './api.js?v=25';
+import { settings, setSetting, addHistory, recordStart, saveSession, loadSession, lean, statsList, likedList, historyList, blockedData } from './store.js?v=25';
+import * as L from './logic.js?v=25';
 
 class Player extends EventTarget {
   constructor() {
