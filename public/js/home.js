@@ -1,15 +1,15 @@
 // Home (simple shelves), Explore (Browse), Library, Albums & artists, saved queues
 // and "See all" shelves. Lite: no Focus Bento deck, Daylist, mixes or Customize Home.
-import * as api from './api.js?v=24';
-import * as S from './store.js?v=24';
-import * as L from './logic.js?v=24';
-import { icon } from './icons.js?v=24';
-import { player } from './player.js?v=24';
+import * as api from './api.js?v=25';
+import * as S from './store.js?v=25';
+import * as L from './logic.js?v=25';
+import { icon } from './icons.js?v=25';
+import { player } from './player.js?v=25';
 import {
   $, esc, img, imgBig, reg, cardRow, quickPicks, shelf, skeleton, emptyState, card, trackRow,
-  toast, go, applyTheme, artColors, dialog, menu, prompt,
-} from './ui.js?v=24';
-import { nextToken, currentToken } from './views.js?v=24';
+  toast, go, applyTheme, artColors, dialog, menu, prompt, songs as songCount,
+} from './ui.js?v=25';
+import { nextToken, currentToken } from './views.js?v=25';
 
 const view = () => $('#view');
 const isTrack = (x) => x && (x.kind === 'song' || x.kind === 'video');
@@ -50,7 +50,7 @@ export function feedShelves(shelves, { label = '' } = {}) {
   return shelves.map((s) => {
     s = { ...s, items: dedupe(s.items) };
     const songs = s.items.filter(isTrack);
-    const sub = s.sub || label || (songs.length ? `${songs.length} songs` : `${s.items.length} albums & playlists`);
+    const sub = s.sub || label || (songs.length ? songCount(songs.length) : `${s.items.length} albums & playlists`);
     if (songs.length === s.items.length && songs.length >= 8) {
       const id = reg(songs);
       return shelf(s.title, quickPicks(songs.slice(0, 12)).replace('class="qp"', 'class="qp r3"'), { sub, actions: `<button class="btn tonal sm" data-playall="${id}">${icon('play_arrow', true)}Play all</button>`, ...seeAll(s.title, songs, sub) });
@@ -81,10 +81,10 @@ export async function home() {
   }
   if (liked.length) {
     const items = liked.slice(0, 20);
-    personal += shelf('Liked songs', cardRow(items), { sub: `${liked.length} songs`, actions: '<a class="seeall" href="#/liked">See all' + icon('keyboard_arrow_right') + '</a>' });
+    personal += shelf('Liked songs', cardRow(items), { sub: songCount(liked.length), actions: '<a class="seeall" href="#/liked">See all' + icon('keyboard_arrow_right') + '</a>' });
   }
   const libItems = [
-    ...S.playlistList().map((p) => ({ id: '#pl:' + p.id, kind: 'local', title: p.name, subtitle: `${p.tracks.length} songs`, art: p.tracks[0]?.art })),
+    ...S.playlistList().map((p) => ({ id: '#pl:' + p.id, kind: 'local', title: p.name, subtitle: songCount(p.tracks.length), art: p.tracks[0]?.art })),
     ...S.savedList(),
   ].slice(0, 20);
   if (libItems.length) personal += shelf('Your playlists', cardRow(libItems), { sub: 'From your library', actions: '<a class="seeall" href="#/library">See all' + icon('keyboard_arrow_right') + '</a>' });
@@ -149,7 +149,7 @@ export async function explore() {
         const id = reg(cards.map((c) => c.x));
         html += `<div class="edrow">${cards.map((c, i) => `<div class="edcard" data-item="${id}:${i}" role="button" tabindex="0"><small>${c.kick}</small><b class="ell">${esc(c.x.title)}</b><span class="ell">${esc(c.x.artist || c.x.subtitle || '')}</span><div class="edart"><img src="${imgBig(c.x.art)}" alt="" loading="lazy"></div></div>`).join('')}</div>`;
       }
-      if (charts.length) { const id = reg(charts); const top = charts.slice(0, 5); const tid = reg(top); html += shelf('Top songs', `<div class="tracks toplist">${top.map((x, i) => trackRow(x, tid, i, { num: true })).join('')}</div>`, { sub: `Trending in ${S.settings.region}`, actions: `<button class="seeall" data-seg-go="1">See all${icon('keyboard_arrow_right')}</button>`, all: id, allTitle: 'Top songs' }); }
+      if (charts.length) { const id = reg(charts); const top = charts.slice(0, 5); const tid = reg(top); html += shelf('Top songs', `<div class="tracks toplist">${top.map((x, i) => trackRow(x, tid, i, { num: true })).join('')}</div>`, { sub: `Trending in ${S.settings.region}`, actions: `<button class="seeall" data-seg-go="1">See all${icon('keyboard_arrow_right')}</button>` }); }
       if (newYt) html += shelf('New releases', cardRow(newYt.items.slice(0, 12)), { sub: 'Fresh this week', actions: `<button class="seeall" data-seg-go="2">See all${icon('keyboard_arrow_right')}</button>` });
       html += shelf('Browse all', genreGrid(moods.slice(0, 6)), { actions: `<button class="seeall" data-seg-go="3">See all${icon('keyboard_arrow_right')}</button>` });
       if (pls) html += shelf(pls.title, cardRow(pls.items), { sub: 'From JioSaavn' });
@@ -176,8 +176,8 @@ export function library() {
   let pls = S.playlistList().slice();
   if (sort === 'name') pls.sort((a, b) => a.name.localeCompare(b.name)); else if (sort === 'size') pls.sort((a, b) => b.tracks.length - a.tracks.length);
   const tile = (href, ic, title, sub) => `<a class="ltile" href="${href}"><span class="lti">${icon(ic, true)}</span><div style="min-width:0"><b class="ell">${title}</b><span class="ell">${sub}</span></div></a>`;
-  const plRow = (p) => `<a class="plrow" href="#/playlist/${p.id}"><img src="${img(p.tracks[0]?.art)}" alt="" loading="lazy"><div style="min-width:0;flex:1"><b class="ell">${esc(p.name)}</b><span class="ell">${p.tracks.length ? `${p.tracks.length} songs · ${Math.round(p.tracks.reduce((a, x) => a + (x.duration || 0), 0) / 60)} min` : 'Empty'}</span></div><button class="iconbtn" data-plmenu="${p.id}" aria-label="Options for ${esc(p.name)}">${icon('more_vert')}</button></a>`;
-  const plCard = (p) => `<a class="plcard" href="#/playlist/${p.id}"><img src="${img(p.tracks[0]?.art)}" alt="" loading="lazy"><div class="plcard-t"><div style="min-width:0;flex:1"><b class="ell">${esc(p.name)}</b><span class="ell">${p.tracks.length ? p.tracks.length + ' songs' : 'Empty'}</span></div><button class="iconbtn" data-plmenu="${p.id}" aria-label="Options">${icon('more_vert')}</button></div></a>`;
+  const plRow = (p) => `<a class="plrow" href="#/playlist/${p.id}"><img src="${img(p.tracks[0]?.art)}" alt="" loading="lazy"><div style="min-width:0;flex:1"><b class="ell">${esc(p.name)}</b><span class="ell">${p.tracks.length ? `${songCount(p.tracks.length)} · ${Math.round(p.tracks.reduce((a, x) => a + (x.duration || 0), 0) / 60)} min` : 'Empty'}</span></div><button class="iconbtn" data-plmenu="${p.id}" aria-label="Options for ${esc(p.name)}">${icon('more_vert')}</button></a>`;
+  const plCard = (p) => `<a class="plcard" href="#/playlist/${p.id}"><img src="${img(p.tracks[0]?.art)}" alt="" loading="lazy"><div class="plcard-t"><div style="min-width:0;flex:1"><b class="ell">${esc(p.name)}</b><span class="ell">${p.tracks.length ? songCount(p.tracks.length) : 'Empty'}</span></div><button class="iconbtn" data-plmenu="${p.id}" aria-label="Options">${icon('more_vert')}</button></div></a>`;
   const navRow = (attr, ic, title, sub) => `<button class="navrow" ${attr}>${icon(ic)}<div><b>${title}</b><span>${sub}</span></div>${icon('keyboard_arrow_right')}</button>`;
   const nq = S.queueList().length;
   view().innerHTML = `<header class="hhead"><h1 style="flex:1">Library</h1>
@@ -223,7 +223,7 @@ export function queuesDialog() {
   const render = () => {
     const qs = S.queueList();
     return `<h3>Queues</h3><div class="muted" style="margin:-8px 0 12px;font-size:13px">Up to 10 saved queues, each with its songs and position.</div>
-      <div class="tracks">${qs.map((q) => `<div class="trk" style="grid-template-columns:48px minmax(0,1fr) auto auto"><img src="${img(q.queue[q.index]?.art || q.queue[0]?.art)}" alt=""><div class="meta"><div class="tt">${esc(q.name)}</div><div class="ta">${q.queue.length} songs</div></div>
+      <div class="tracks">${qs.map((q) => `<div class="trk" style="grid-template-columns:48px minmax(0,1fr) auto auto"><img src="${img(q.queue[q.index]?.art || q.queue[0]?.art)}" alt=""><div class="meta"><div class="tt">${esc(q.name)}</div><div class="ta">${songCount(q.queue.length)}</div></div>
         <button class="btn tonal sm" data-qplay="${q.id}">Play</button><button class="iconbtn" data-qmore="${q.id}" aria-label="More">${icon('more_vert')}</button></div>`).join('') || '<div class="muted" style="padding:12px 4px">No saved queues yet.</div>'}</div>
       <div class="row-btns"><button class="btn ghost" data-x>Close</button><button class="btn primary" data-qsave ${player.queue.length ? '' : 'disabled'}>${icon('add')}Save current queue</button></div>`;
   };
