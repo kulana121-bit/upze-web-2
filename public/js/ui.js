@@ -1,7 +1,7 @@
 // Small UI toolkit: escaping, rows and cards, menus, dialogs, toast, share, and the artwork-driven colour scheme.
-import { icon } from './icons.js?v=24';
-import { player } from './player.js?v=24';
-import * as S from './store.js?v=24';
+import { icon } from './icons.js?v=25';
+import { player } from './player.js?v=25';
+import * as S from './store.js?v=25';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -12,6 +12,7 @@ export const fmt = (sec) => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 };
 export const go = (hash) => { if (location.hash !== hash) location.hash = hash; };
+export const songs = (n) => `${n} song${n === 1 ? '' : 's'}`;
 // Artwork fallback: a proper music-note tile, not a blank dark square. Old saved
 // songs can carry empty/dead art URLs, so img() validates and app.js swaps any
 // image that fails to load over to this tile.
@@ -99,7 +100,7 @@ export function toast(msg, action) {
   el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button>${esc(action.label)}</button>` : ''}`;
   if (action) el.querySelector('button').onclick = () => { action.run(); el.classList.remove('show'); };
   el.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), action ? 5000 : 2600);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.classList.remove('show'); setTimeout(() => { if (!el.classList.contains('show')) el.innerHTML = ''; }, 350); }, action ? 5000 : 2600);
 }
 
 // ---- popup menu (PopMenu.kt: floating window next to the tap, header strip, chip row, actions) -----------------------
@@ -166,7 +167,7 @@ export function trackMenu(anchor, t, opts = {}) {
 }
 
 export async function startRadio(t) {
-  const { related } = await import('./api.js?v=24');
+  const { related } = await import('./api.js?v=25');
   toast('Starting radio…');
   try {
     const r = await related(t.id);
