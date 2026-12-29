@@ -158,6 +158,7 @@ img { display: block; }
 .sbox { position: relative; flex: 1; max-width: 680px; }
 .sbox input { width: 100%; height: 52px; border-radius: 999px; border: 1px solid var(--hair); background: var(--s1); padding: 0 52px 0 52px; font-size: 16px; outline: none; transition: .2s; }
 .sbox input:focus { border-color: var(--accent); background: var(--s2); }
+.sbox input::-webkit-search-cancel-button { display: none; }
 .sbox > .ic { position: absolute; left: 16px; top: 14px; color: var(--text2); }
 .sbox .clear { position: absolute; right: 4px; top: 4px; }
 .sbox [data-voice] { position: absolute; right: 48px; top: 4px; }
