@@ -1,13 +1,13 @@
 // Screens: Search, collection / artist pages, Liked, History, playlists, small Settings.
-import * as api from './api.js?v=24';
-import * as S from './store.js?v=24';
-import { icon } from './icons.js?v=24';
-import { player } from './player.js?v=24';
+import * as api from './api.js?v=25';
+import * as S from './store.js?v=25';
+import { icon } from './icons.js?v=25';
+import { player } from './player.js?v=25';
 import {
   $, esc, img, fmt, reg, tracksBlock, cardRow, quickPicks, shelf, skeleton, emptyState, card, trackRow,
-  toast, confirmDialog, applyTheme, artColors, menu,
-} from './ui.js?v=24';
-import * as L from './logic.js?v=24';
+  toast, confirmDialog, applyTheme, artColors, menu, go, songs,
+} from './ui.js?v=25';
+import * as L from './logic.js?v=25';
 
 const view = () => $('#view');
 const isTrack = (x) => x && (x.kind === 'song' || x.kind === 'video');
@@ -178,7 +178,7 @@ function renderPage(p, title, t) {
     html += `<div class="hero ${isArtist ? 'artist' : ''}"><div class="hero-bg" style="background-image:url('${img(p.art)}')"></div>
       ${p.art ? `<img src="${img(p.art)}" alt="">` : ''}
       <div style="min-width:0"><div class="kind">${esc(p.kind === 'page' ? '' : p.kind)}${p.id.startsWith('js:') ? ' · JioSaavn' : ' · YouTube Music'}</div><h1>${esc(p.title || title)}</h1>
-      <div class="muted">${esc(p.subtitle || '')}${tracks.length && !isArtist ? ` · ${tracks.length} songs${total ? ' · ' + Math.round(total / 60) + ' min' : ''}` : ''}</div>
+      <div class="muted">${esc(p.subtitle || '')}${tracks.length && !isArtist ? ` · ${songs(tracks.length)}${total ? ' · ' + Math.round(total / 60) + ' min' : ''}` : ''}</div>
       ${p.description ? `<div class="desc" style="margin-top:8px">${esc(p.description)}</div>` : ''}
       <div class="acts">${tracks.length ? `<button class="btn primary" data-playall="${tid}">${icon('play_arrow', true)}Play</button><button class="btn tonal" data-shuffleall="${tid}">${icon('shuffle')}Shuffle</button>` : ''}
       ${isArtist ? `<button class="btn ${S.isFollowed(p.id) ? 'tonal' : 'ghost'}" data-follow>${icon(S.isFollowed(p.id) ? 'person_check' : 'person_add')}${S.isFollowed(p.id) ? 'Following' : 'Follow'}</button>` : ''}
@@ -210,7 +210,7 @@ export function liked() {
   nextToken();
   const list = S.likedList(); const id = reg(list);
   view().innerHTML = topbar('Liked songs') + `<div class="hero"><div class="hero-bg" style="background:linear-gradient(135deg,var(--accent),transparent)"></div>
-    <img src="${img(list[0]?.art)}" alt=""><div><div class="kind">Playlist</div><h1>Liked songs</h1><div class="muted">${list.length} songs</div>
+    <img src="${img(list[0]?.art)}" alt=""><div><div class="kind">Playlist</div><h1>Liked songs</h1><div class="muted">${songs(list.length)}</div>
     <div class="acts">${list.length ? `<button class="btn primary" data-playall="${id}">${icon('play_arrow', true)}Play</button><button class="btn tonal" data-shuffleall="${id}">${icon('shuffle')}Shuffle</button>` : ''}</div></div></div>
     ${list.length ? `<div class="tracks">${list.map((t, i) => trackRow(t, id, i)).join('')}</div>` : emptyState('favorite', 'No liked songs yet', 'Tap the heart on any song and it lands here.')}`;
 }
@@ -236,7 +236,7 @@ export function localPlaylist(pid) {
   const id = reg(p.tracks);
   view().innerHTML = topbar('') + `<div class="hero"><div class="hero-bg" style="background-image:url('${img(p.tracks[0]?.art)}')"></div>
     <img src="${img(p.tracks[0]?.art)}" alt=""><div style="min-width:0"><div class="kind">Your playlist</div><h1>${esc(p.name)}</h1>
-    <div class="muted">${p.tracks.length} songs · ${Math.round(p.tracks.reduce((a, t) => a + (t.duration || 0), 0) / 60)} min</div>
+    <div class="muted">${songs(p.tracks.length)} · ${Math.round(p.tracks.reduce((a, t) => a + (t.duration || 0), 0) / 60)} min</div>
     <div class="acts">${p.tracks.length ? `<button class="btn primary" data-playall="${id}">${icon('play_arrow', true)}Play</button><button class="btn tonal" data-shuffleall="${id}">${icon('shuffle')}Shuffle</button>` : ''}
     <button class="iconbtn" data-rename-pl="${p.id}" aria-label="Rename">${icon('edit')}</button><button class="iconbtn" data-delete-pl="${p.id}" aria-label="Delete">${icon('delete')}</button></div></div></div>
     ${p.tracks.length ? `<div class="tracks" data-reorder="${p.id}">${p.tracks.map((t, i) => trackRow(t, id, i).replace('class="trk', 'draggable="true" class="trk')).join('')}</div>
