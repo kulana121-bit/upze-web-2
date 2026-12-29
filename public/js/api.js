@@ -3,7 +3,7 @@
 // public Piped instances as fallback when Invidious is down or slow.
 // Same return shapes as server.js /api/*, so the rest of the app is unchanged.
 // (The original server.js + lib/ are still in the repo for local use.)
-import { settings } from './store.js?v=22';
+import { settings } from './store.js?v=24';
 
 const SAAVN = ['https://saavnx.vercel.app/api', 'https://saavn.sumit.co/api', 'https://jiosaavn-api-privatecvc2.vercel.app'];
 const YT = 'https://yt.chocolatemoo53.com';
@@ -266,22 +266,13 @@ export async function page(id) {
   }
   throw new Error('This page needs the local server version');
 }
-// One normalised view of a video's streams + related, whichever backend answered:
-// audio picks in preference order, video renditions by height, a muxed (audio+video)
-// URL for when there is no audio-only stream (common on Piped — its 360p progressive
-// stream plays fine in the audio element and as the video picture), related tracks.
-function finishDetails(audio, vids, related) {
-  const usable = vids.filter((v) => v.height >= 240);
-  const byHeight = new Map();
-  for (const v of usable) {
-    const cur = byHeight.get(v.height);
-    if (!cur || (v.bitrate || 0) > (cur.bitrate || 0)) byHeight.set(v.height, v);
-  }
-  const video = [...byHeight.values()].sort((x, y) => x.height - y.height)
-    .map(({ height, label, url }) => ({ height, label, url }));
-  const muxed = usable.filter((v) => v.muxed).sort((x, y) => x.height - y.height)[0];
+// One normalised view of a song's streams + related, whichever backend answered:
+// audio picks in preference order, a muxed URL for when there is no audio-only
+// stream (common on Piped — its 360p progressive stream plays in the audio
+// element), related tracks. No video renditions: Lite is audio-only.
+function finishDetails(audio, muxedUrl, related) {
   return {
-    audio, video, muxedUrl: muxed?.url || '',
+    audio, muxedUrl: muxedUrl || '',
     related: dedupe(related.filter(Boolean)
       .filter((t) => t.duration > 60 && t.duration < 900 && !SPAM.test(t.title))),
   };
@@ -290,24 +281,18 @@ function invDetails(d) {
   const audio = (d.adaptiveFormats || []).filter((f) => String(f.type).startsWith('audio') && f.url)
     .sort((a, b) => (String(b.itag) === '140') - (String(a.itag) === '140') || (+b.bitrate || 0) - (+a.bitrate || 0))
     .map((f) => ({ url: f.url, kbps: Math.round((+f.bitrate || 0) / 1000) }));
-  const vids = [
-    ...(d.adaptiveFormats || []).map((f) => ({ ...f, muxed: false })),
-    ...(d.formatStreams || []).map((f) => ({ ...f, muxed: true })),
-  ].filter((f) => String(f.type).startsWith('video/mp4') && f.url && f.qualityLabel)
-    .map((f) => ({ height: parseInt(f.qualityLabel) || 0, label: f.qualityLabel, url: f.url, muxed: f.muxed, bitrate: +f.bitrate || 0 }));
-  return finishDetails(audio, vids, (d.recommendedVideos || []).map(ytTrack));
+  const muxed = (d.formatStreams || []).filter((f) => String(f.type).startsWith('video/mp4') && f.url)
+    .sort((a, b) => (parseInt(a.qualityLabel) || 0) - (parseInt(b.qualityLabel) || 0))[0];
+  return finishDetails(audio, muxed?.url, (d.recommendedVideos || []).map(ytTrack));
 }
 function pipedDetails(d) {
   const kbps = (n) => (+n > 1000 ? Math.round(+n / 1000) : +n || 0);
   const audio = (d.audioStreams || []).filter((s) => s.url)
     .sort((a, b) => String(b.mimeType).includes('mp4') - String(a.mimeType).includes('mp4') || (+b.bitrate || 0) - (+a.bitrate || 0))
     .map((s) => ({ url: s.url, kbps: kbps(s.bitrate) }));
-  const vids = (d.videoStreams || []).filter((s) => s.url && String(s.mimeType || '').includes('mp4'))
-    .map((s) => ({
-      height: parseInt(s.quality) || 0, label: (parseInt(s.quality) || 0) + 'p',
-      url: s.url, muxed: !s.videoOnly, bitrate: +s.bitrate || 0,
-    }));
-  return finishDetails(audio, vids, (d.relatedStreams || []).map(pipedTrack));
+  const muxed = (d.videoStreams || []).filter((s) => s.url && !s.videoOnly && String(s.mimeType || '').includes('mp4'))
+    .sort((a, b) => (parseInt(a.quality) || 0) - (parseInt(b.quality) || 0))[0];
+  return finishDetails(audio, muxed?.url, (d.relatedStreams || []).map(pipedTrack));
 }
 const _ytDetails = new Map();
 const _ytDetailsInflight = new Map();
@@ -315,7 +300,7 @@ async function ytDetails(videoId, usable) {
   const hit = _ytDetails.get(videoId);
   const fresh = hit && Date.now() - hit.at < 30 * 60e3;
   if (fresh && usable(hit.data)) return hit.data;
-  // One shared fetch per video: ytStream + ytVideo + related resolving together
+  // One shared fetch per song: ytStream + related resolving together
   // ride the same request instead of queueing three backend round-trips.
   if (_ytDetailsInflight.has(videoId)) {
     const data = await _ytDetailsInflight.get(videoId).catch(() => null);
@@ -330,9 +315,7 @@ async function ytDetails(videoId, usable) {
   finally { if (_ytDetailsInflight.get(videoId) === job) _ytDetailsInflight.delete(videoId); }
 }
 // Hedged race: preferred backend starts at once; the others join after 700 ms if
-// it hasn't answered. First usable answer wins and the rest are aborted — a slow
-// Invidious no longer taxes video start with its full 8 s timeout before Piped
-// even gets asked (measured 2026-12-12: Invidious ~1.35 s, Piped ~1.2-2.2 s).
+// it hasn't answered. First usable answer wins and the rest are aborted.
 async function ytDetailsRace(videoId, usable, hit, fresh) {
   const order = ytOrder('streams').filter((b) => !(fresh && b.id === hit?.backend));
   const backends = order.length ? order : ytOrder('streams');
@@ -353,7 +336,6 @@ async function ytDetailsRace(videoId, usable, hit, fresh) {
         if (!usable(data)) throw new Error('No usable streams');
         const merged = hit ? {
           audio: data.audio.length ? data.audio : hit.data.audio,
-          video: data.video.length ? data.video : hit.data.video,
           muxedUrl: data.muxedUrl || hit.data.muxedUrl,
           related: data.related.length ? data.related : hit.data.related,
         } : data;
@@ -371,11 +353,6 @@ async function ytDetailsRace(videoId, usable, hit, fresh) {
     launch(backends[0]);
     backends.slice(1).forEach((b, i) => timers.push(setTimeout(() => { if (started <= i + 1) launch(b); }, 700 * (i + 1))));
   });
-}
-/** Warm the stream cache for a video (next track / video mode) without playing it. */
-export function prefetchYt(videoId) {
-  if (!videoId) return;
-  ytDetails(videoId, (x) => x.video.length > 0 || x.audio.length > 0).catch(() => {});
 }
 export async function related(id) {
   if (id.startsWith('yt:')) {
@@ -427,16 +404,9 @@ async function ytStreamRaw(videoId) {
   if (d.audio.length) return d.audio[0];
   return { url: d.muxedUrl, kbps: 0 };
 }
-export async function ytVideo(videoId) {
-  return cached('ytvid:' + videoId, 30 * 60e3, async () => {
-    const d = await ytDetails(videoId, (x) => x.video.length > 0);
-    return d.video;
-  });
-}
 export async function match(t, to) {
   const q = (t.title + ' ' + (t.artist || '').split(',')[0]).trim();
-  // Cached: Song|Video on a JioSaavn song needs the YouTube match every time —
-  // re-searching it was seconds of the video-start wait.
+  // Cached: failover matching must not re-search the same song every time.
   return cached('match:' + to + ':' + q.toLowerCase(), 30 * 60e3, async () => {
     if (to === 'yt') { const r = await ytSearch(q); return { track: r.songs[0] || null }; }
     const r = await jsSearch(q);

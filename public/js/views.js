@@ -1,15 +1,13 @@
-// Screens: Home (Spotlight), Explore, Search, Library, collection / artist pages, Liked, History, playlists, Settings.
-import * as api from './api.js?v=22';
-import * as S from './store.js?v=22';
-import { icon } from './icons.js?v=22';
-import { player, EQ_PRESETS, EQ_FREQS } from './player.js?v=22';
+// Screens: Search, collection / artist pages, Liked, History, playlists, small Settings.
+import * as api from './api.js?v=24';
+import * as S from './store.js?v=24';
+import { icon } from './icons.js?v=24';
+import { player } from './player.js?v=24';
 import {
-  $, esc, img, fmt, reg, listOf, tracksBlock, cardRow, quickPicks, shelf, skeleton, emptyState, card, trackRow,
-  toast, prompt, confirmDialog, go, openItem, applyTheme, artColors, downloadAllFlow, menu,
-} from './ui.js?v=22';
-import * as DL from './downloads.js?v=22';
-import * as L from './logic.js?v=22';
-import { THEME_PRESETS, voiceSearch, localFilesToTracks, computeStats } from './extras.js?v=22';
+  $, esc, img, fmt, reg, tracksBlock, cardRow, quickPicks, shelf, skeleton, emptyState, card, trackRow,
+  toast, confirmDialog, applyTheme, artColors, menu,
+} from './ui.js?v=24';
+import * as L from './logic.js?v=24';
 
 const view = () => $('#view');
 const isTrack = (x) => x && (x.kind === 'song' || x.kind === 'video');
@@ -59,21 +57,10 @@ export async function search(q = '') {
   const src = S.settings.searchSource;
   const type = S.settings.searchType || 'all';
   view().innerHTML = `<div class="topbar"><div class="sbox">${icon('search')}<input id="q" type="search" placeholder="Songs, artists, albums, playlists" value="${esc(q)}" autocomplete="off" spellcheck="false" aria-label="Search">
-      <button class="iconbtn" data-voice aria-label="Voice search">${icon('mic')}</button>
       <button class="iconbtn clear ${q ? '' : 'hidden'}" data-clear aria-label="Clear">${icon('close')}</button><div class="sugg hidden" id="sugg"></div></div></div>
     <div class="chips srow" style="margin:4px 0 6px"><button class="chip on" data-src-menu>${icon('explore')}${{ all: 'All sources', yt: 'YouTube Music', js: 'JioSaavn' }[src] || 'All sources'}${icon('expand_more')}</button>
       ${[['all', 'All'], ['songs', 'Songs'], ['videos', 'Videos'], ['albums', 'Albums'], ['artists', 'Artists'], ['playlists', 'Playlists']].map(([k, l]) => `<button class="chip ${type === k ? 'on' : ''}" data-type="${k}">${l}</button>`).join('')}</div>
     <div id="results"></div>`;
-  view().querySelector('[data-voice]').addEventListener('click', (e) => {
-    const btn = e.currentTarget;
-    const ctl = voiceSearch({
-      lang: 'hi-IN',
-      onResult: (text, meta) => { if (meta && !meta.isFinal) { const i = $('#q'); if (i) i.value = text; return; } btn.classList.remove('mic-live'); if (text) go('#/search?q=' + encodeURIComponent(text)); },
-      onError: (err) => { btn.classList.remove('mic-live'); toast(err?.message || 'Voice search failed'); },
-    });
-    if (!ctl) { toast('Voice search is not supported in this browser'); return; }
-    btn.classList.add('mic-live'); toast('Listening… boliye');
-  });
   view().querySelector('[data-src-menu]').addEventListener('click', (e) => menu(e.currentTarget, [['all', 'All sources'], ['yt', 'YouTube Music'], ['js', 'JioSaavn']].map(([k, l]) => ({ icon: src === k ? 'check' : 'search', label: l, run: () => { S.setSetting('searchSource', k); search(q); } }))));
   view().querySelectorAll('[data-type]').forEach((b) => b.addEventListener('click', () => {
     S.setSetting('searchType', b.dataset.type);
@@ -207,6 +194,7 @@ function renderPage(p, title, t) {
   html += feedShelves((p.shelves || []).filter((s) => !s.items.every((i) => i.kind === 'mood')));
   if (!tracks.length && !(p.shelves || []).length && !p.moods?.length) html += emptyState('music_note', 'Nothing here', 'This page has no songs right now.');
   view().innerHTML = html;
+  if (p.art) artColors(p.art).then((c) => { if (alive(t) && !player.current) applyTheme(c); });
   const v = view();
   v.querySelector('[data-follow]')?.addEventListener('click', (e) => {
     const on = S.toggleFollow(meta); toast(on ? `Following ${p.title}` : `Unfollowed ${p.title}`);
@@ -216,38 +204,6 @@ function renderPage(p, title, t) {
     const on = S.toggleSaved(meta); toast(on ? 'Saved to your library' : 'Removed from your library');
     e.currentTarget.classList.toggle('on', on); e.currentTarget.innerHTML = icon(on ? 'library_add_check' : 'library_add');
   });
-  if (p.art) artColors(p.art).then((c) => { if (alive(t) && !player.current) applyTheme(c); });
-}
-
-export function pickLocalFiles() {
-  const inp = document.createElement('input');
-  inp.type = 'file'; inp.accept = 'audio/*'; inp.multiple = true;
-  inp.onchange = async () => {
-    if (!inp.files.length) return;
-    const tracks = await localFilesToTracks(inp.files);
-    if (!tracks.length) return toast('No audio files found');
-    S.addLocal(tracks);
-    toast(`${tracks.length} local file${tracks.length > 1 ? 's' : ''} added`);
-    player.playList(tracks, 0, { context: { title: 'Local files' } });
-  };
-  inp.click();
-}
-
-export async function downloadsView() {
-  const t = nextToken();
-  view().innerHTML = topbar('Downloaded songs') + skeleton(1);
-  const list = await DL.listDownloads().catch(() => []);
-  if (!alive(t)) return;
-  const tracks = list.map((d) => ({ ...(d.track || d), downloaded: true }));
-  const total = await DL.totalSize().catch(() => list.reduce((a, d) => a + (d.size || 0), 0));
-  const id = reg(tracks);
-  view().innerHTML = topbar('Downloaded songs') +
-    `<div class="muted" style="margin:8px 0 16px">${tracks.length} songs · ${DL.fmtSize(total)} · play offline, no internet needed</div>` +
-    (tracks.length ? `<div class="acts" style="margin-bottom:14px"><button class="btn primary" data-playall="${id}">${icon('play_arrow', true)}Play all</button>
-      <button class="btn tonal" data-shuffleall="${id}">${icon('shuffle')}Shuffle</button></div>
-      <div class="tracks">${tracks.map((x, i) => trackRow(x, id, i)).join('')}</div>
-      <div class="dim" style="font-size:13px;margin-top:12px">Delete a download from its ⋮ menu in this list.</div>`
-      : emptyState('download', 'No downloads yet', 'Use ⋮ → Download for offline on any song. JioSaavn songs download directly; YouTube songs via their JioSaavn match.'));
 }
 
 export function liked() {
@@ -255,7 +211,7 @@ export function liked() {
   const list = S.likedList(); const id = reg(list);
   view().innerHTML = topbar('Liked songs') + `<div class="hero"><div class="hero-bg" style="background:linear-gradient(135deg,var(--accent),transparent)"></div>
     <img src="${img(list[0]?.art)}" alt=""><div><div class="kind">Playlist</div><h1>Liked songs</h1><div class="muted">${list.length} songs</div>
-    <div class="acts">${list.length ? `<button class="btn primary" data-playall="${id}">${icon('play_arrow', true)}Play</button><button class="btn tonal" data-shuffleall="${id}">${icon('shuffle')}Shuffle</button><button class="btn tonal" data-dlall="${id}">${icon('download')}Download all</button>` : ''}</div></div></div>
+    <div class="acts">${list.length ? `<button class="btn primary" data-playall="${id}">${icon('play_arrow', true)}Play</button><button class="btn tonal" data-shuffleall="${id}">${icon('shuffle')}Shuffle</button>` : ''}</div></div></div>
     ${list.length ? `<div class="tracks">${list.map((t, i) => trackRow(t, id, i)).join('')}</div>` : emptyState('favorite', 'No liked songs yet', 'Tap the heart on any song and it lands here.')}`;
 }
 
@@ -270,7 +226,7 @@ export function history() {
   });
   view().innerHTML = topbar('History', list.length ? `<button class="btn ghost" data-clear-history>${icon('delete')}Clear</button>` : '') +
     (list.length ? [...groups].map(([label, idx]) => shelf(label, `<div class="tracks">${idx.map((i) => trackRow(list[i], id, i)).join('')}</div>`)).join('')
-      : emptyState('history', S.settings.pauseHistory ? 'History is paused' : 'Nothing played yet', S.settings.pauseHistory ? 'Turn it back on in Settings › Privacy.' : 'Songs you play show up here.'));
+      : emptyState('history', S.settings.pauseHistory ? 'History is paused' : 'Nothing played yet', S.settings.pauseHistory ? 'Turn it back on in Settings.' : 'Songs you play show up here.'));
 }
 
 export function localPlaylist(pid) {
@@ -281,7 +237,7 @@ export function localPlaylist(pid) {
   view().innerHTML = topbar('') + `<div class="hero"><div class="hero-bg" style="background-image:url('${img(p.tracks[0]?.art)}')"></div>
     <img src="${img(p.tracks[0]?.art)}" alt=""><div style="min-width:0"><div class="kind">Your playlist</div><h1>${esc(p.name)}</h1>
     <div class="muted">${p.tracks.length} songs · ${Math.round(p.tracks.reduce((a, t) => a + (t.duration || 0), 0) / 60)} min</div>
-    <div class="acts">${p.tracks.length ? `<button class="btn primary" data-playall="${id}">${icon('play_arrow', true)}Play</button><button class="btn tonal" data-shuffleall="${id}">${icon('shuffle')}Shuffle</button><button class="btn tonal" data-dlall="${id}">${icon('download')}Download all</button>` : ''}
+    <div class="acts">${p.tracks.length ? `<button class="btn primary" data-playall="${id}">${icon('play_arrow', true)}Play</button><button class="btn tonal" data-shuffleall="${id}">${icon('shuffle')}Shuffle</button>` : ''}
     <button class="iconbtn" data-rename-pl="${p.id}" aria-label="Rename">${icon('edit')}</button><button class="iconbtn" data-delete-pl="${p.id}" aria-label="Delete">${icon('delete')}</button></div></div></div>
     ${p.tracks.length ? `<div class="tracks" data-reorder="${p.id}">${p.tracks.map((t, i) => trackRow(t, id, i).replace('class="trk', 'draggable="true" class="trk')).join('')}</div>
       <div class="dim" style="font-size:13px;margin-top:10px">Drag songs to reorder.</div>` : emptyState('playlist_add', 'This playlist is empty', 'Add songs from their ⋮ menu → Add to playlist.')}`;
@@ -297,260 +253,67 @@ export function dragReorder(box, onMove) {
   box.addEventListener('drop', (e) => { e.preventDefault(); const r = e.target.closest('.trk'); if (!r || from < 0) return; const to = +r.dataset.i; if (to !== from) onMove(from, to); from = -1; });
 }
 
-// ---- Settings ------------------------------------------------------------------------------------------------------------
+// ---- Settings (Lite: one small page) ------------------------------------------------------------------------------------------------------------
 const sw = (key, label, sub, ic) => `<label class="set">${icon(ic)}<div class="lbl"><b>${label}</b><span>${sub}</span></div><span class="switch"><input type="checkbox" data-set="${key}" ${S.settings[key] ? 'checked' : ''}><i></i></span></label>`;
 const sel = (key, label, sub, ic, opts) => `<div class="set">${icon(ic)}<div class="lbl"><b>${label}</b><span>${sub}</span></div><select class="field" data-set="${key}">${opts.map(([v, l]) => `<option value="${v}" ${String(S.settings[key]) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
 
-// Settings home + sub-pages, mirroring Android SettingsHome.kt categories/order/search.
-// Categories: Listening (quality, playback, sound, lyrics) · Look & feel (appearance, customize) ·
-// Music sources (sources) · Smart features (artists) · Your music & data (stats, storage, backup, privacy) ·
-// Help & about (diagnostics, about). Android-only pages (accounts, integrations, AI) have no web equivalent,
-// so they are not shown as dummy rows.
-const SET_CATS = [
-  ['Listening', ['quality', 'playback', 'sound', 'lyrics']],
-  ['Look & feel', ['appearance', 'customize', 'player', 'home']],
-  ['Music sources', ['sources']],
-  ['Smart features', ['artists', 'taste']],
-  ['Your music & data', ['stats', 'storage', 'backup', 'privacy']],
-  ['Help & about', ['diagnostics', 'about']],
-];
-const SET_ENTRIES = {
-  quality: ['speed', 'Quality', 'quality high data saver bitrate 320 96 video 1080p 720p download'],
-  playback: ['play_arrow', 'Playback', 'crossfade gapless autoplay infinite radio sleep sponsorblock speed youtube jiosaavn background'],
-  sound: ['graphic_eq', 'Sound', 'equalizer eq preset bass levelling normalize visualizer beat'],
-  lyrics: ['lyrics', 'Lyrics', 'lrclib synced share card line'],
-  appearance: ['palette', 'Appearance', 'theme presets obsidian nord vaporwave amoled dark light pure black dynamic colour artwork accent'],
-  customize: ['tune', 'Customize', 'theme presets obsidian nord vaporwave amoled corners roundness reduce motion visualizer'],
-  player: ['play_arrow', 'Player', 'player cover shape square circle vinyl aura now playing layout'],
-  home: ['home', 'Home layout', 'customize home sections order hide pinned quick picks on repeat'],
-  taste: ['block', 'Your taste', 'not interested blocked songs artists hidden recommend autoplay infinite'],
-  sources: ['explore', 'Sources', 'home feed search priority region languages jiosaavn youtube music'],
-  artists: ['person', 'Your artists', 'artists follow favourite top recommendations'],
-  stats: ['leaderboard', 'Listen stats', 'stats wrapped top songs artists streak minutes'],
-  storage: ['download', 'Storage', 'downloads offline local files clear space size delete'],
-  backup: ['upload', 'Backup & restore', 'backup restore export import reset file'],
-  privacy: ['history', 'Privacy', 'pause history clear search data browser'],
-  diagnostics: ['wifi_off', 'Diagnostics', 'test source status network jiosaavn invidious piped sponsorblock'],
-  about: ['info', 'About & licenses', 'version about keyboard shortcuts sources lrclib'],
-};
-function setSubtitle(page) {
-  const st = S.settings;
-  switch (page) {
-    case 'quality': return st.quality === 'low' ? 'Data saver · 96 kbps' : 'High · 320 kbps when available';
-    case 'playback': return [st.gapless ? 'Gapless' : st.crossfade > 0 ? `Crossfade ${st.crossfade}s` : 'No crossfade', st.infinite ? 'Infinite play on' : 'Infinite play off'].join(' · ');
-    case 'sound': return st.eqOn ? `EQ: ${st.eqPreset}` : 'EQ off';
-    case 'lyrics': return 'LRCLIB · synced lines · share card';
-    case 'appearance': return [st.theme, st.artColors ? 'Colours from artwork' : 'Fixed accent', st.pureBlack ? 'Pure black' : null].filter(Boolean).join(' · ');
-    case 'customize': return 'Theme presets, corners, motion';
-    case 'sources': return `${st.homeSource === 'yt' ? 'YouTube Music' : 'JioSaavn'} home · ${st.region}`;
-    case 'artists': { const n = S.followList().length; return n ? `${n} followed` : 'Follow artists to tune Home'; }
-    case 'stats': return 'Your most played songs, artists and streak';
-    case 'player': return `Cover: ${st.coverShape}`;
-    case 'home': { const h = S.homeLayoutData().hidden.length; return h ? `${h} section${h > 1 ? 's' : ''} hidden` : 'All sections shown'; }
-    case 'taste': { const b = S.blockedData(); const n = b.songs.length + b.artists.length; return n ? `${n} hidden from recommendations` : 'Nothing hidden'; }
-    case 'storage': return 'Downloads and local files';
-    case 'backup': return 'Save liked songs, playlists, history and settings to a file';
-    case 'privacy': return st.pauseHistory ? 'History paused' : 'History, searches, clear data';
-    case 'diagnostics': return 'Test every source';
-    default: return 'UpZe Web · YouTube Music + JioSaavn';
-  }
-}
-
-export function settingsView(page = '') {
+export function settingsView() {
   nextToken();
-  if (page && SET_ENTRIES[page]) return settingsPage(page);
-  const row = (p) => { const [ic, title] = SET_ENTRIES[p]; return `<a class="set" href="#/settings/${p}" data-set-row="${p}">${icon(ic)}<div class="lbl"><b>${title}</b><span>${esc(setSubtitle(p))}</span></div>${icon('keyboard_arrow_right')}</a>`; };
+  const b = S.blockedData();
+  const unblockRow = (kind, id, m) => `<div class="set">${kind === 'song' ? `<img src="${img(m?.art)}" alt="" style="width:40px;height:40px;border-radius:var(--r8);object-fit:cover">` : icon('person')}<div class="lbl"><b>${esc(m?.title || id)}</b><span>${kind === 'song' ? esc(m?.artist || '') : "Artist · won't be recommended"}</span></div><button class="btn ghost sm" data-unblock="${kind}:${esc(id)}">Remove</button></div>`;
   view().innerHTML = topbar('Settings') + `
-    <div class="sbox" style="margin:6px 0 18px">${icon('search')}<input id="set-q" type="search" placeholder="Search settings" autocomplete="off" aria-label="Search settings"></div>
-    <div id="set-list">${SET_CATS.map(([cat, pages]) => `<div class="set-group" data-cat><h3>${cat}</h3>${pages.map(row).join('')}</div>`).join('')}
-    <div class="empty hidden" id="set-none">${icon('search')}<h3>No matching settings</h3><div>Try “crossfade”, “theme” or “download”.</div></div></div>`;
-  $('#set-q').addEventListener('input', (e) => {
-    const q = e.target.value.trim().toLowerCase();
-    let any = false;
-    view().querySelectorAll('[data-cat]').forEach((g) => {
-      let shown = 0;
-      g.querySelectorAll('[data-set-row]').forEach((r) => {
-        const [ic, title, kw] = SET_ENTRIES[r.dataset.setRow];
-        const hit = !q || q.split(/\s+/).every((t) => title.toLowerCase().includes(t) || kw.includes(t));
-        r.classList.toggle('hidden', !hit); if (hit) shown++;
-      });
-      g.classList.toggle('hidden', !shown); if (shown) any = true;
-    });
-    $('#set-none').classList.toggle('hidden', any);
-  });
-}
-
-const presetPicker = (st) => `<div class="set" style="align-items:flex-start">${icon('palette')}<div class="lbl"><b>Theme presets</b><span>Android app wale 8 themes — Obsidian, Nord, Vaporwave, AMOLED…</span>
-      <div class="preset-row">
-        <button class="preset ${!st.themePreset ? 'on' : ''}" data-preset=""><span class="sw" style="background:var(--s2)"><i style="background:var(--accent)"></i></span>None<br><small>Artwork colours</small></button>
-        ${THEME_PRESETS.map((pr) => `<button class="preset ${st.themePreset === pr.id ? 'on' : ''}" data-preset="${esc(pr.id)}"><span class="sw" style="background:${esc(pr.vars?.['--canvas'] || '#16161A')}"><i style="background:${esc(pr.accent || pr.vars?.['--accent'] || '#B9C3FF')}"></i></span>${esc(pr.name)}</button>`).join('')}
-      </div></div></div>`;
-function settingsPage(page) {
-  const st = S.settings;
-  const [, title] = SET_ENTRIES[page];
-  let body = '';
-  if (page === 'quality') body = `<div class="set-group">
-    ${sel('quality', 'JioSaavn quality', 'Data saver uses the 96 kbps stream', 'speed', [['high', 'High (320 kbps when available)'], ['low', 'Data saver (96 kbps)']])}
-    ${sel('videoQuality', 'Video song quality', 'Song|Video mode picture quality', 'videocam', [['auto', 'Auto (720p, 360p on data saver)'], ['360', '360p'], ['480', '480p'], ['720', '720p'], ['1080', '1080p']])}
-    <div class="set">${icon('download')}<div class="lbl"><b>Downloads</b><span>Downloaded songs keep the quality they were saved at (highest available)</span></div><a class="btn tonal" href="#/downloads">Open</a></div></div>`;
-  else if (page === 'playback') body = `<div class="set-group">
-    ${sw('infinite', 'Infinite play', 'When the queue ends, keep going with related songs', 'all_inclusive')}
-    ${sw('ytViaSaavn', 'Play YouTube songs from JioSaavn when possible', 'Same song from JioSaavn: background play, EQ and downloads work', 'graphic_eq')}
-    ${sel('speed', 'Playback speed', 'Both sources', 'speed', [[0.75, '0.75×'], [1, 'Normal'], [1.1, '1.1×'], [1.25, '1.25×'], [1.5, '1.5×'], [2, '2×']])}
-    <div class="set">${icon('all_inclusive')}<div class="lbl"><b>Crossfade</b><span>${st.crossfade ? st.crossfade + ' seconds — gaana dusre me ghul jata hai' : 'Off'}</span></div><input type="range" class="slim" min="0" max="12" step="1" value="${st.crossfade}" data-set="crossfade" style="width:180px;--v:${st.crossfade / 12 * 100}%"></div>
-    ${sw('gapless', 'Gapless', 'Next song pehle se ready, bina rukawat switch (crossfade off ho tab)', 'queue_music')}
-    ${sw('sponsorBlock', 'SponsorBlock', 'YouTube gaano ke intro/outro/sponsor auto-skip', 'skip_next')}
-    <div class="set">${icon('bedtime')}<div class="lbl"><b>Sleep timer</b><span>Player ke Sleep chip se set hota hai</span></div></div></div>`;
-  else if (page === 'sound') body = `<div class="set-group">
-    ${sw('eqOn', 'Equalizer', '10-band EQ for JioSaavn / downloaded / local audio (YouTube stream can\'t be processed)', 'graphic_eq')}
-    ${sel('eqPreset', 'Preset', 'Starting point for the bands', 'tune', Object.keys(EQ_PRESETS).map((k) => [k, k.replace('_', ' ')]).concat(st.eqPreset === 'Custom' ? [['Custom', 'Custom']] : []))}
-    <div class="eq">${EQ_FREQS.map((f, i) => `<label><span>${st.eq[i] > 0 ? '+' : ''}${st.eq[i]}</span><input type="range" min="-12" max="12" step="1" value="${st.eq[i]}" data-band="${i}" aria-label="${f} Hz"><span>${f >= 1000 ? f / 1000 + 'k' : f}</span></label>`).join('')}</div>
-    <div class="set">${icon('volume_up')}<div class="lbl"><b>Bass boost</b><span>${st.bass} dB</span></div><input type="range" class="slim" min="0" max="12" step="1" value="${st.bass}" data-set="bass" style="width:180px;--v:${st.bass / 12 * 100}%"></div>
-    ${sw('normalize', 'Volume levelling', 'Evens out loud and quiet songs (JioSaavn audio)', 'graphic_eq')}
-    ${sw('visualizer', 'Visualizer', 'Player me beat bars (JioSaavn / downloaded / local songs)', 'graphic_eq')}</div>`;
-  else if (page === 'lyrics') body = `<div class="set-group">
-    <div class="set">${icon('lyrics')}<div class="lbl"><b>Lyrics provider</b><span>LRCLIB — free community library, synced lines jahan available hain</span></div></div>
-    <div class="set">${icon('share')}<div class="lbl"><b>Lyrics share card</b><span>Player › Lyrics › “Share line as card” — current line ka image card banta hai</span></div></div>
-    <div class="set">${icon('info')}<div class="lbl"><b>Tap a line</b><span>Synced lyrics me kisi line pe tap karne se gaana wahi se chalta hai</span></div></div></div>`;
-  else if (page === 'appearance') body = `<div class="set-group">
-    ${sel('theme', 'Theme', 'Dark, light or follow your system', 'dark_mode', [['dark', 'Dark'], ['light', 'Light'], ['system', 'System']])}
-    ${sw('pureBlack', 'Pure black', 'True black surfaces in dark theme (OLED)', 'dark_mode')}
-    ${sw('artColors', 'Colours from artwork', 'The whole app takes its colours from what is playing', 'palette')}
-    <div class="set">${icon('palette')}<div class="lbl"><b>Accent colour</b><span>Used when "Colours from artwork" is off</span></div><input type="color" data-set="accent" value="${esc(st.accent)}" style="width:48px;height:36px;border:0;background:none;cursor:pointer"></div>
-    ${presetPicker(st)}</div>`;
-  else if (page === 'customize') body = `<div class="set-group">
-    ${presetPicker(st)}
-    <div class="set">${icon('tune')}<div class="lbl"><b>Corner roundness</b><span>${Math.round(st.corners * 100)}% · cards, rows, artwork and sheets</span></div><input type="range" class="slim" min="0.5" max="1.5" step="0.05" value="${st.corners}" data-set="corners" style="width:180px;--v:${(st.corners - 0.5) * 100}%"></div>
-    ${sw('reduceMotion', 'Reduce motion', 'Turn off the drifting aura and transitions', 'auto_awesome')}
-    ${sw('visualizer', 'Visualizer', 'Player me beat bars', 'graphic_eq')}</div>`;
-  else if (page === 'player') body = `<div class="set-group">
-    ${sel('coverShape', 'Cover shape', 'How the artwork sits on the player', 'album', [['square', 'Square'], ['circle', 'Circle'], ['vinyl', 'Vinyl (spins while playing)']])}
-    ${sw('reduceMotion', 'Reduce motion', 'No slow artwork drift, instant transitions', 'auto_awesome')}</div>`;
-  else if (page === 'home') body = `<div class="set-group">
-    <button class="set" data-cust-home style="width:100%;text-align:left">${icon('tune')}<div class="lbl"><b>Customize Home</b><span>Show, hide and order Pinned, Quick picks, On repeat, Made for you…</span></div>${icon('keyboard_arrow_right')}</button>
-    ${sel('homeSource', 'Home feed', 'Which catalogue fills Home first', 'home', [['yt', 'YouTube Music'], ['js', 'JioSaavn']])}</div>`;
-  else if (page === 'taste') {
-    const b = S.blockedData();
-    const row = (kind, id, m) => `<div class="set">${kind === 'song' ? `<img src="${img(m?.art)}" alt="" style="width:40px;height:40px;border-radius:var(--r8);object-fit:cover">` : icon('person')}<div class="lbl"><b>${esc(m?.title || id)}</b><span>${kind === 'song' ? esc(m?.artist || '') : "Artist · won't be recommended"}</span></div><button class="btn ghost sm" data-unblock="${kind}:${esc(id)}">Remove</button></div>`;
-    body = `<div class="set-group"><h3>Not interested</h3>
-      ${b.songs.length || b.artists.length ? [...b.artists.map((a) => row('artist', a, b.songMeta['ar:' + a])), ...b.songs.map((x) => row('song', x, b.songMeta[x]))].join('')
-        : `<div class="set">${icon('info')}<div class="lbl"><b>Nothing hidden</b><span>Use ⋮ › Not interested on a song, or Don't recommend this artist. They stay out of Home, radio and Infinite play.</span></div></div>`}</div>
-      <div class="set-group"><h3>How recommendations work</h3><div class="set">${icon('auto_awesome')}<div class="lbl"><b>On this device</b><span>Infinite play, Quick picks, On repeat and the Daylist rank songs by the artists you play, your likes, how much you replay a song, the time of day and what you skip. Nothing leaves this browser.</span></div></div></div>`;
-  }
-  else if (page === 'sources') body = `<div class="set-group">
-    ${sel('homeSource', 'Home feed', 'Which catalogue fills Home first', 'home', [['yt', 'YouTube Music'], ['js', 'JioSaavn']])}
-    ${sel('priority', 'Search priority', 'Whose songs come first in search results', 'search', [['yt', 'YouTube Music first'], ['js', 'JioSaavn first']])}
-    ${sel('searchSource', 'Search source', 'Default source filter on Search', 'search', [['all', 'All'], ['yt', 'YouTube Music'], ['js', 'JioSaavn']])}
-    ${sel('region', 'Region', 'Charts and recommendations from YouTube Music', 'explore', [['IN', 'India'], ['US', 'United States'], ['GB', 'United Kingdom'], ['CA', 'Canada'], ['AU', 'Australia'], ['AE', 'UAE'], ['PK', 'Pakistan'], ['BD', 'Bangladesh'], ['NP', 'Nepal'], ['LK', 'Sri Lanka'], ['SG', 'Singapore'], ['DE', 'Germany'], ['FR', 'France'], ['JP', 'Japan'], ['KR', 'South Korea'], ['BR', 'Brazil']])}
-    ${sel('languages', 'JioSaavn languages', 'Home and charts from JioSaavn', 'music_note', [['hindi,english', 'Hindi + English'], ['hindi', 'Hindi'], ['english', 'English'], ['punjabi,hindi', 'Punjabi + Hindi'], ['tamil', 'Tamil'], ['telugu', 'Telugu'], ['marathi', 'Marathi'], ['gujarati', 'Gujarati'], ['bengali', 'Bengali'], ['kannada', 'Kannada'], ['malayalam', 'Malayalam'], ['bhojpuri', 'Bhojpuri'], ['haryanvi', 'Haryanvi'], ['rajasthani', 'Rajasthani'], ['odia', 'Odia'], ['assamese', 'Assamese']])}
-    <div class="set">${icon('info')}<div class="lbl"><b>YouTube fallback</b><span>Main YouTube source down ho to Piped fallback apne aap lag jata hai</span></div></div></div>`;
-  else if (page === 'artists') {
-    const follows = S.followList(); const top = S.topArtists(12).filter((a) => a.id);
-    body = (follows.length ? shelf('Artists you follow', cardRow(follows.map((a) => ({ ...a, kind: 'artist', subtitle: 'Artist' }))))
-      : `<div class="set-group"><div class="set">${icon('person_add')}<div class="lbl"><b>No followed artists yet</b><span>Artist page pe Follow dabao — unke naye gaane Explore aur Quick picks me aayenge</span></div></div></div>`)
-      + (top.length >= 3 ? shelf('Your top artists', cardRow(top.map((a) => ({ id: a.id, kind: 'artist', title: a.name, art: a.art, subtitle: 'Artist' })))) : '');
-  }
-  else if (page === 'stats') body = `<div class="set-group">
-    <a class="set" href="#/stats">${icon('leaderboard')}<div class="lbl"><b>Open Listen stats & Wrapped</b><span>Top songs, top artists, streak, kab sunte ho</span></div>${icon('keyboard_arrow_right')}</a></div>`;
-  else if (page === 'storage') body = `<div class="set-group">
-    <a class="set" href="#/downloads">${icon('download')}<div class="lbl"><b>Downloaded songs</b><span id="set-dl-size">Checking…</span></div>${icon('keyboard_arrow_right')}</a>
-    <button class="set" data-local-pick style="width:100%;text-align:left">${icon('upload')}<div class="lbl"><b>Play local files</b><span>Is device ke audio files chuno (ya kahin bhi drag & drop karo)</span></div></button>
-    <button class="set" data-clear-downloads style="width:100%;text-align:left">${icon('delete')}<div class="lbl"><b>Delete all downloads</b><span>Offline gaane is browser se hat jayenge</span></div></button></div>`;
-  else if (page === 'backup') body = `<div class="set-group">
-    <button class="set" data-export style="width:100%;text-align:left">${icon('download')}<div class="lbl"><b>Export backup</b><span>Likes, playlists, follows, history and settings as a file</span></div></button>
-    <button class="set" data-import style="width:100%;text-align:left">${icon('upload')}<div class="lbl"><b>Import backup</b><span>Restore from an UpZe Web backup file</span></div></button>
-    <button class="set" data-reset style="width:100%;text-align:left">${icon('refresh')}<div class="lbl"><b>Reset UpZe Web</b><span>Deletes everything stored in this browser</span></div></button></div>`;
-  else if (page === 'privacy') body = `<div class="set-group">
-    ${sw('pauseHistory', 'Pause history', 'Plays and searches are not saved while this is on', 'history')}
-    <button class="set" data-clear-history style="width:100%;text-align:left">${icon('delete')}<div class="lbl"><b>Clear listening history</b><span>History, On repeat and your top artists</span></div></button>
-    <button class="set" data-clear-searches style="width:100%;text-align:left">${icon('search')}<div class="lbl"><b>Clear search history</b><span>Recent searches</span></div></button>
-    <div class="set">${icon('info')}<div class="lbl"><b>Where your data is</b><span>Only in this browser. Downloads IndexedDB me, baaki localStorage me. Kuch bhi server pe nahi jata.</span></div></div></div>`;
-  else if (page === 'diagnostics') body = `<div class="set-group" id="diag">
-    ${['JioSaavn', 'YouTube (Invidious)', 'YouTube fallback (Piped)', 'SponsorBlock', 'Lyrics (LRCLIB)'].map((n) => `<div class="set">${icon('wifi_off')}<div class="lbl"><b>${n}</b><span data-diag="${n}">Not tested yet</span></div></div>`).join('')}
-    <button class="btn primary" data-diag-run style="margin-top:12px">${icon('refresh')}Test every source</button></div>`;
-  else if (page === 'about') body = `<div class="set-group">
-    <div class="set"><img src="icons/icon-64.png" alt="" style="width:40px;height:40px;border-radius:var(--r12)"><div class="lbl"><b>UpZe Web</b><span>The UpZe music app for your browser. Sources: YouTube Music and JioSaavn, both with background playback. Lyrics: LRCLIB. SponsorBlock data: sponsor.ajay.app.</span></div></div>
-    <div class="set">${icon('keyboard')}<div class="lbl"><b>Keyboard shortcuts</b><span>
-      <span class="kbd">Space</span> play/pause · <span class="kbd">←</span><span class="kbd">→</span> seek 10 s · <span class="kbd">Shift</span>+<span class="kbd">←</span><span class="kbd">→</span> previous/next ·
-      <span class="kbd">↑</span><span class="kbd">↓</span> volume · <span class="kbd">L</span> like · <span class="kbd">S</span> shuffle · <span class="kbd">R</span> repeat · <span class="kbd">M</span> mute · <span class="kbd">F</span> full player · <span class="kbd">/</span> search</span></div></div></div>`;
-  view().innerHTML = `<div class="topbar"><button class="iconbtn" data-back aria-label="Back">${icon('arrow_back')}</button><h1>${esc(title)}</h1></div>` + body;
-  wireSettings(page);
-}
-
-function wireSettings(page) {
+    <div class="set-group"><h3>Playback</h3>
+      ${sel('quality', 'JioSaavn quality', 'Data saver uses the 96 kbps stream', 'speed', [['high', 'High (320 kbps when available)'], ['low', 'Data saver (96 kbps)']])}
+      ${sw('infinite', 'Infinite play', 'When the queue ends, keep going with related songs', 'all_inclusive')}
+      ${sw('ytViaSaavn', 'Play YouTube songs from JioSaavn when possible', 'Same song from JioSaavn: background play, no ads', 'graphic_eq')}
+      ${sel('speed', 'Playback speed', 'Both sources', 'speed', [[0.75, '0.75×'], [1, 'Normal'], [1.1, '1.1×'], [1.25, '1.25×'], [1.5, '1.5×'], [2, '2×']])}
+      <div class="set">${icon('bedtime')}<div class="lbl"><b>Sleep timer</b><span>Player ke Tools chip se set hota hai</span></div></div>
+    </div>
+    <div class="set-group"><h3>Appearance</h3>
+      ${sel('theme', 'Theme', 'Dark, light or follow your system', 'dark_mode', [['dark', 'Dark'], ['light', 'Light'], ['system', 'System']])}
+      ${sw('pureBlack', 'Pure black', 'True black surfaces in dark theme (OLED)', 'dark_mode')}
+      ${sw('artColors', 'Colours from artwork', 'The whole app takes its colours from what is playing', 'palette')}
+      ${sw('reduceMotion', 'Reduce motion', 'Instant transitions, no drifting artwork', 'auto_awesome')}
+    </div>
+    <div class="set-group"><h3>Sources</h3>
+      ${sel('homeSource', 'Home feed', 'Which catalogue fills Home first', 'home', [['yt', 'YouTube Music'], ['js', 'JioSaavn']])}
+      ${sel('priority', 'Search priority', 'Whose songs come first in search results', 'search', [['yt', 'YouTube Music first'], ['js', 'JioSaavn first']])}
+      ${sel('searchSource', 'Search source', 'Default source filter on Search', 'search', [['all', 'All'], ['yt', 'YouTube Music'], ['js', 'JioSaavn']])}
+      ${sel('region', 'Region', 'Charts and recommendations from YouTube Music', 'explore', [['IN', 'India'], ['US', 'United States'], ['GB', 'United Kingdom'], ['CA', 'Canada'], ['AU', 'Australia'], ['AE', 'UAE'], ['PK', 'Pakistan'], ['BD', 'Bangladesh'], ['NP', 'Nepal'], ['LK', 'Sri Lanka'], ['SG', 'Singapore'], ['DE', 'Germany'], ['FR', 'France'], ['JP', 'Japan'], ['KR', 'South Korea'], ['BR', 'Brazil']])}
+      ${sel('languages', 'JioSaavn languages', 'Home and charts from JioSaavn', 'music_note', [['hindi,english', 'Hindi + English'], ['hindi', 'Hindi'], ['english', 'English'], ['punjabi,hindi', 'Punjabi + Hindi'], ['tamil', 'Tamil'], ['telugu', 'Telugu'], ['marathi', 'Marathi'], ['gujarati', 'Gujarati'], ['bengali', 'Bengali'], ['kannada', 'Kannada'], ['malayalam', 'Malayalam'], ['bhojpuri', 'Bhojpuri'], ['haryanvi', 'Haryanvi'], ['rajasthani', 'Rajasthani'], ['odia', 'Odia'], ['assamese', 'Assamese']])}
+    </div>
+    <div class="set-group"><h3>Your data</h3>
+      ${sw('pauseHistory', 'Pause history', 'Plays and searches are not saved while this is on', 'history')}
+      <button class="set" data-clear-history style="width:100%;text-align:left">${icon('delete')}<div class="lbl"><b>Clear listening history</b><span>History, On repeat and your top artists</span></div></button>
+      <button class="set" data-clear-searches style="width:100%;text-align:left">${icon('search')}<div class="lbl"><b>Clear search history</b><span>Recent searches</span></div></button>
+      <button class="set" data-export style="width:100%;text-align:left">${icon('download')}<div class="lbl"><b>Export backup</b><span>Likes, playlists, follows, history and settings as a file</span></div></button>
+      <button class="set" data-import style="width:100%;text-align:left">${icon('upload')}<div class="lbl"><b>Import backup</b><span>Restore from an UpZe Web backup file</span></div></button>
+      <button class="set" data-reset style="width:100%;text-align:left">${icon('refresh')}<div class="lbl"><b>Reset UpZe Web</b><span>Deletes everything stored in this browser</span></div></button>
+      <div class="set">${icon('info')}<div class="lbl"><b>Where your data is</b><span>Only in this browser (localStorage). Kuch bhi server pe nahi jata.</span></div></div>
+    </div>
+    <div class="set-group"><h3>Not interested</h3>
+      ${b.songs.length || b.artists.length ? [...b.artists.map((a) => unblockRow('artist', a, b.songMeta['ar:' + a])), ...b.songs.map((x) => unblockRow('song', x, b.songMeta[x]))].join('')
+        : `<div class="set">${icon('info')}<div class="lbl"><b>Nothing hidden</b><span>Use ⋮ › Not interested on a song. They stay out of Home, radio and Infinite play.</span></div></div>`}
+    </div>
+    <div class="set-group"><h3>About</h3>
+      <div class="set"><img src="icons/icon-64.png" alt="" style="width:40px;height:40px;border-radius:var(--r12)"><div class="lbl"><b>UpZe Web Lite</b><span>Halki version — YouTube Music + JioSaavn, background playback, synced lyrics (LRCLIB).</span></div></div>
+      <div class="set">${icon('keyboard')}<div class="lbl"><b>Keyboard shortcuts</b><span>
+        <span class="kbd">Space</span> play/pause · <span class="kbd">←</span><span class="kbd">→</span> seek 10 s · <span class="kbd">Shift</span>+<span class="kbd">←</span><span class="kbd">→</span> previous/next ·
+        <span class="kbd">↑</span><span class="kbd">↓</span> volume · <span class="kbd">L</span> like · <span class="kbd">S</span> shuffle · <span class="kbd">R</span> repeat · <span class="kbd">M</span> mute · <span class="kbd">F</span> full player · <span class="kbd">/</span> search</span></div></div>
+    </div>`;
   const v = view();
   v.querySelectorAll('[data-set]').forEach((el) => {
     const key = el.dataset.set;
-    const ev = el.type === 'range' || el.type === 'color' ? 'input' : 'change';
-    el.addEventListener(ev, () => {
-      let val = el.type === 'checkbox' ? el.checked : el.value;
-      if (['corners', 'bass', 'speed', 'crossfade'].includes(key)) val = Number(val);
-      if (el.type === 'range') el.style.setProperty('--v', ((val - el.min) / (el.max - el.min)) * 100 + '%');
-      if (key === 'eqPreset') S.setSetting('eq', [...EQ_PRESETS[val]]);
-      if (key === 'speed') { player.setSpeed(val); return; }
+    el.addEventListener('change', () => {
+      const val = el.type === 'checkbox' ? el.checked : el.value;
+      if (key === 'speed') { player.setSpeed(Number(val)); return; }
       S.setSetting(key, val);
-      if (key === 'coverShape') document.documentElement.dataset.cover = val;
-      if (['theme', 'pureBlack', 'artColors', 'accent', 'corners', 'reduceMotion'].includes(key)) {
-        artColors(player.current?.art).then(applyTheme);
-        if (key === 'corners') el.closest('.set').querySelector('.lbl span').textContent = `${Math.round(val * 100)}% · cards, rows, artwork and sheets`;
-      }
-      if (['eqOn', 'eqPreset', 'bass', 'normalize', 'visualizer'].includes(key)) {
-        player.applyEq();
-        if (key === 'eqPreset') settingsPage(page);
-        if (key === 'bass') el.closest('.set').querySelector('.lbl span').textContent = `${val} dB`;
-      }
-      if (key === 'crossfade') el.closest('.set').querySelector('.lbl span').textContent = val ? val + ' seconds — gaana dusre me ghul jata hai' : 'Off';
-      if (key === 'videoQuality') player.setVideoQuality(val);
+      if (['theme', 'pureBlack', 'artColors', 'reduceMotion'].includes(key)) artColors(player.current?.art).then(applyTheme);
       if (['region', 'languages', 'homeSource'].includes(key)) toast('Home and Explore will use this from now');
     });
   });
-  v.querySelectorAll('[data-band]').forEach((el) => el.addEventListener('input', () => {
-    const eq = [...S.settings.eq]; eq[+el.dataset.band] = Number(el.value);
-    S.setSetting('eq', eq); S.setSetting('eqPreset', 'Custom');
-    el.previousElementSibling.textContent = (el.value > 0 ? '+' : '') + el.value;
-    player.applyEq();
-  }));
-  v.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => {
-    S.setSetting('themePreset', b.dataset.preset);
-    const pr = THEME_PRESETS.find((x) => x.id === b.dataset.preset);
-    if (pr?.settings) for (const [k, val] of Object.entries(pr.settings)) if (k in S.settings) S.setSetting(k, val);
-    artColors(player.current?.art).then(applyTheme);
-    settingsPage(page);
-  }));
-  v.querySelector('[data-cust-home]')?.addEventListener('click', () => import('./home.js?v=22').then((h) => h.customizeHome()));
-  v.querySelectorAll('[data-unblock]').forEach((b) => b.addEventListener('click', () => { const [k, ...id] = b.dataset.unblock.split(':'); S.unblock(k, id.join(':')); settingsPage(page); }));
+  v.querySelectorAll('[data-unblock]').forEach((btn) => btn.addEventListener('click', () => { const [k, ...id] = btn.dataset.unblock.split(':'); S.unblock(k, id.join(':')); settingsView(); }));
   v.querySelector('[data-reset]')?.addEventListener('click', async () => {
     if (await confirmDialog('Reset UpZe Web?', 'Likes, playlists, follows, history and settings in this browser will be deleted. Export a backup first if you want to keep them.', 'Reset')) S.resetAll();
   });
-  if (page === 'storage') {
-    DL.listDownloads().then(async (l) => {
-      const el = $('#set-dl-size'); if (el) el.textContent = `${l.length} songs · ${DL.fmtSize(await DL.totalSize().catch(() => 0))} · offline`;
-    }).catch(() => {});
-    v.querySelector('[data-clear-downloads]')?.addEventListener('click', async () => {
-      if (!await confirmDialog('Delete all downloads?', 'Offline songs will be removed from this browser.')) return;
-      const l = await DL.listDownloads().catch(() => []);
-      for (const d of l) await DL.deleteDownload(d.id);
-      toast('Downloads deleted'); settingsPage('storage');
-    });
-  }
-  if (page === 'diagnostics') {
-    v.querySelector('[data-diag-run]').addEventListener('click', async (e) => {
-      e.currentTarget.disabled = true;
-      const tests = [
-        ['JioSaavn', () => fetch('https://saavnx.vercel.app/api/search/songs?query=tum%20hi%20ho&limit=1')],
-        ['YouTube (Invidious)', () => fetch('https://yt.chocolatemoo53.com/api/v1/search?q=tum+hi+ho&type=video')],
-        ['YouTube fallback (Piped)', () => fetch('https://pipedapi.ducks.party/search?q=tum+hi+ho&filter=videos')],
-        ['SponsorBlock', () => fetch('https://sponsor.ajay.app/api/skipSegments?videoID=dQw4w9WgXcQ&categories=%5B%22sponsor%22%5D')],
-        ['Lyrics (LRCLIB)', () => fetch('https://lrclib.net/api/search?track_name=Tum+Hi+Ho')],
-      ];
-      for (const [name, fn] of tests) {
-        const el = v.querySelector(`[data-diag="${name}"]`); if (!el) continue;
-        el.textContent = 'Testing…';
-        const t0 = performance.now();
-        try { const r = await fn(); el.textContent = r.ok || r.status === 404 ? `Working · ${Math.round(performance.now() - t0)} ms` : `Answered ${r.status} · ${Math.round(performance.now() - t0)} ms`; }
-        catch { el.textContent = 'Not reachable right now'; }
-      }
-      e.currentTarget.disabled = false;
-    });
-  }
 }

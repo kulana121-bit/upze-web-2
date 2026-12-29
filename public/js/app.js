@@ -1,17 +1,15 @@
-// UpZe Web: shell, router, mini player / Orb dock, click delegation and keyboard shortcuts.
-import * as S from './store.js?v=22';
-import { icon } from './icons.js?v=22';
-import { player } from './player.js?v=22';
-import * as V from './views.js?v=22';
-import * as H from './home.js?v=22';
-import * as NP from './nowplaying.js?v=22';
+// UpZe Web Lite: shell, router, mini player / Orb dock, click delegation and keyboard shortcuts.
+import * as S from './store.js?v=24';
+import { icon } from './icons.js?v=24';
+import { player } from './player.js?v=24';
+import * as V from './views.js?v=24';
+import * as H from './home.js?v=24';
+import * as NP from './nowplaying.js?v=24';
 import {
   $, esc, img, fmt, listOf, openItem, trackMenu, toast, prompt, confirmDialog, pickPlaylist, go, closeMenus,
-  applyTheme, artColors, resetRegistry, startRadio, downloadAllFlow, PLACEHOLDER,
-} from './ui.js?v=22';
-import { localFilesToTracks } from './extras.js?v=22';
-import * as api from './api.js?v=22';
-import * as DL from './downloads.js?v=22';
+  applyTheme, artColors, resetRegistry, startRadio, PLACEHOLDER,
+} from './ui.js?v=24';
+import * as api from './api.js?v=24';
 
 const TABS = [
   ['home', 'Home', '#/home'], ['explore', 'Explore', '#/explore'], ['search', 'Search', '#/search'],
@@ -32,8 +30,6 @@ function shell() {
     ${TABS.map(([ic, label, href]) => `<a class="nav" href="${href}" data-tab="${href}">${icon(ic)}<span>${label}</span></a>`).join('')}
     <div class="side-sec">Your music</div>
     <a class="side-pl" href="#/liked"><span class="iconbtn" style="width:36px;height:36px;background:var(--accent-c);border-radius:var(--r8)">${icon('favorite', true, 'sm')}</span><span>Liked songs</span></a>
-    <a class="side-pl" href="#/downloads"><span class="iconbtn" style="width:36px;height:36px;background:var(--s2);border-radius:var(--r8)">${icon('download', false, 'sm')}</span><span>Downloads</span></a>
-    <a class="side-pl" href="#/stats"><span class="iconbtn" style="width:36px;height:36px;background:var(--s2);border-radius:var(--r8)">${icon('leaderboard', false, 'sm')}</span><span>Your stats</span></a>
     <a class="side-pl" href="#/saved"><span class="iconbtn" style="width:36px;height:36px;background:var(--s2);border-radius:var(--r8)">${icon('bookmark', false, 'sm')}</span><span>Albums & artists</span></a>
     <a class="side-pl" href="#/history"><span class="iconbtn" style="width:36px;height:36px;background:var(--s2);border-radius:var(--r8)">${icon('history', false, 'sm')}</span><span>History</span></a>
     <div id="side-pls"></div>
@@ -79,7 +75,7 @@ function route() {
   const parts = path.split('/').filter(Boolean);
   const p0 = parts[0] || 'home';
   if (['home', 'explore', 'search', 'library', 'settings'].includes(p0)) lastTab = '#/' + p0;
-  else if (['liked', 'history', 'downloads', 'stats', 'playlist', 'saved', 'local'].includes(p0)) lastTab = '#/library';
+  else if (['liked', 'history', 'playlist', 'saved'].includes(p0)) lastTab = '#/library';
   const tab = lastTab;
   document.querySelectorAll('[data-tab]').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
   const v = $('#view'); v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter');
@@ -90,13 +86,10 @@ function route() {
     case 'search': return V.search(q.get('q') || '');
     case 'library': return H.library();
     case 'saved': return H.savedView();
-    case 'local': return H.localView();
     case 'shelf': return H.shelfView();
-    case 'settings': return V.settingsView(parts[1] || '');
+    case 'settings': return V.settingsView();
     case 'liked': return V.liked();
     case 'history': return V.history();
-    case 'downloads': return V.downloadsView();
-    case 'stats': return H.statsView();
     case 'playlist': return V.localPlaylist(parts[1]);
     case 'page': return V.page(decodeURIComponent(parts.slice(1).join('/')), q.get('title') || '');
     default: return H.home();
@@ -112,13 +105,12 @@ function paintTrack() {
   $('#b-img').src = t.art || ''; $('#orb-img').src = t.art || '';
   $('#b-title').textContent = t.title; $('#b-artist').textContent = t.artist;
   document.title = `${t.title} · ${t.artist} — UpZe`;
+  artColors(t.art).then(applyTheme);
   paintLike();
   document.querySelectorAll('.trk').forEach((r) => {
     const it = listOf(r.dataset.list)[+r.dataset.i];
     r.classList.toggle('now', !!it && it.id === t.id);
   });
-  artColors(t.art).then(applyTheme);
-  H.paintDeck();
 }
 function paintLike() { const t = player.current; const on = !!t && S.isLiked(t.id); const b = $('#b-like'); b.classList.toggle('on', on); b.innerHTML = icon('favorite', on); }
 function paintState() {
@@ -131,9 +123,7 @@ function paintState() {
   document.body.classList.toggle('paused', !player.playing);
   const vol = $('#b-vol'); vol.value = S.settings.volume; vol.style.setProperty('--v', S.settings.volume * 100 + '%');
   $('#b-vol-ic').innerHTML = icon(S.settings.volume === 0 ? 'volume_off' : 'volume_up');
-  if (stateKey !== (stateKey = `${player.playing}|${player.current?.id}`)) H.paintDeck();
 }
-let stateKey = '';
 function paintTime(pos) {
   const d = player.duration;
   const s = $('#b-seek');
@@ -151,26 +141,20 @@ async function onClick(e) {
   if ((x = t('[data-more]')) && !t('#np')) { e.preventDefault(); const [l, i] = x.dataset.more.split(':'); const tr = listOf(l)[+i]; return tr && trackMenu(x, tr, { list: listOf(l), index: +i, extra: playlistExtra(l, +i) }); }
   if ((x = t('[data-play]'))) {
     e.stopPropagation(); const [l, i] = x.dataset.play.split(':'); const list = listOf(l); const it = list[+i];
-    if (it?.kind === 'local') return playLocal(it);
     if (it && (it.kind === 'song' || it.kind === 'video')) return openItem(it, list);
-    if (it) { try { const { page } = await import('./api.js?v=22'); const p = await page(it.id); player.playList(p.tracks || [], 0, { context: { title: p.title } }); } catch (err) { toast(err.message); } }
+    if (it) { try { const { page } = await import('./api.js?v=24'); const p = await page(it.id); player.playList(p.tracks || [], 0, { context: { title: p.title } }); } catch (err) { toast(err.message); } }
     return;
   }
   if ((x = t('[data-see-all]'))) return H.openShelf(x.dataset.title, listOf(x.dataset.seeAll), x.dataset.sub || '');
-  if ((x = t('[data-mix]'))) { const [l, i] = x.dataset.mix.split(':'); const m = listOf(l)[+i]; return m && H.playMix(m); }
-  if (t('[data-local-pick]')) return V.pickLocalFiles();
   if ((x = t('a.trk[href]'))) return;
-  if ((x = t('.trk[data-list], .jcard[data-list], .pin[data-list]')) && !t('#np') && !t('.dialog')) {
-    const list = listOf(x.dataset.list); const it = list[+x.dataset.i];
-    if (it && player.current?.id === it.id && x.classList.contains('pin')) return player.toggle(); return player.playList(list, +x.dataset.i, { context: { title: ctxTitle() } }); }
+  if ((x = t('.trk[data-list], .jcard[data-list]')) && !t('#np') && !t('.dialog')) {
+    const list = listOf(x.dataset.list); return player.playList(list, +x.dataset.i, { context: { title: ctxTitle() } }); }
   if ((x = t('[data-item]'))) {
     const [l, i] = x.dataset.item.split(':'); const list = listOf(l); const it = list[+i];
-    if (it?.kind === 'local') return go(it.id === '#liked' ? '#/liked' : '#/playlist/' + it.id.slice(4));
     return openItem(it, list);
   }
   if ((x = t('[data-playall]'))) return player.playList(listOf(x.dataset.playall), 0, { context: { title: ctxTitle() } });
   if ((x = t('[data-shuffleall]'))) return player.playList(listOf(x.dataset.shuffleall), 0, { shuffle: true, context: { title: ctxTitle() } });
-  if ((x = t('[data-dlall]'))) return downloadAllFlow(listOf(x.dataset.dlall));
   if ((x = t('[data-queue-all]'))) { player.addToQueue(listOf(x.dataset.queueAll)); return toast('Added to queue'); }
   if ((x = t('[data-pl-add]'))) return pickPlaylist(listOf(x.dataset.plAdd));
   if (t('[data-back]')) return history.length > 1 ? history.back() : go('#/home');
@@ -184,9 +168,6 @@ async function onClick(e) {
   if ((x = t('[data-delete-pl]'))) { const p = S.getPlaylist(x.dataset.deletePl); if (await confirmDialog(`Delete "${p.name}"?`, 'The songs stay on YouTube Music / JioSaavn; only this playlist goes.')) { S.deletePlaylist(p.id); go('#/library'); } return; }
   if (t('[data-export]')) return exportBackup();
   if (t('[data-import]')) return importBackup();
-  if (t('[data-spot-play]')) { const h = S.historyList()[0]; if (player.current) player.toggle(); else if (h) player.playTrack(h); return; }
-  if (t('[data-spot-radio]')) { const tr = player.current || S.historyList()[0]; return tr && startRadio(tr); }
-  if (t('[data-shuffle-liked]')) { const l = S.likedList(); return l.length ? player.playList(l, 0, { shuffle: true, context: { title: 'Liked songs' } }) : toast('Like a few songs first'); }
   // player chrome (bar + orb)
   if (t('#bar [data-toggle], #orb [data-toggle]')) { e.stopPropagation(); return player.toggle(); }
   if (t('#bar [data-prev]')) return player.prev();
@@ -207,18 +188,8 @@ function playlistExtra(listId, i) {
     const p = S.getPlaylist(m[1]);
     if (p) return [{ icon: 'delete', label: 'Remove from this playlist', run: () => { p.tracks.splice(i, 1); S.savePlaylist(p); route(); } }];
   }
-  if (location.hash.startsWith('#/downloads')) {
-    const tr = listOf(listId)[i];
-    return [{ icon: 'delete', label: 'Delete download', run: async () => { await DL.deleteDownload(tr.id); toast('Download deleted'); route(); } }];
-  }
   if (location.hash.startsWith('#/liked')) return [];
   return [];
-}
-
-function playLocal(it) {
-  const list = it.id === '#liked' ? S.likedList() : (S.getPlaylist(it.id.slice(4))?.tracks || []);
-  if (!list.length) return toast('This playlist is empty');
-  player.playList(list, 0, { context: { title: it.title } });
 }
 
 function exportBackup() {
@@ -295,19 +266,6 @@ function start() {
     if (what === 'liked') paintLike();
   });
   window.addEventListener('hashchange', route);
-  // Drag & drop local audio files anywhere.
-  document.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); document.body.classList.add('drop-hint'); } });
-  document.addEventListener('dragleave', () => document.body.classList.remove('drop-hint'));
-  document.addEventListener('drop', async (e) => {
-    document.body.classList.remove('drop-hint');
-    const files = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith('audio/') || /\.(mp3|m4a|aac|ogg|opus|wav|flac)$/i.test(f.name));
-    if (!files.length) return;
-    e.preventDefault();
-    const tracks = await localFilesToTracks(files);
-    if (!tracks.length) return toast('No audio files found');
-    S.addLocal(tracks); toast(`${tracks.length} local file${tracks.length > 1 ? 's' : ''} added`);
-    player.playList(tracks, 0, { context: { title: 'Local files' } });
-  });
   paintTrack(); paintState(); paintTime(player._resumeAt || 0);
   route();
   // Installable app (PWA): service workers run on localhost and on https.
@@ -315,8 +273,8 @@ function start() {
     navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
     let swReloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (swReloaded || sessionStorage.getItem('upze2-sw-v20')) return;
-      swReloaded = true; sessionStorage.setItem('upze2-sw-v20', '1'); location.reload();
+      if (swReloaded || sessionStorage.getItem('upze2-sw-v24')) return;
+      swReloaded = true; sessionStorage.setItem('upze2-sw-v24', '1'); location.reload();
     });
   }
 }

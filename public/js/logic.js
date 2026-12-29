@@ -1,5 +1,4 @@
-// UpZe Web — the Android app's pure taste logic (logic/Taste.kt, TimeOfDay, data/HomeFeed.kt HomePersonal +
-// HomeContextShelves, logic/Diversity.kt, SearchTop.kt, ErrorSkipGuard.kt, Wrapped.kt), ported to plain JS.
+// UpZe Web Lite — pure taste logic kept for Infinite play + search ranking (Taste/Diversity/SearchTop/ErrorSkipGuard).
 // No DOM, no storage, no network: every function takes plain data and returns plain data, so it stays cheap.
 
 const DAY = 864e5;
@@ -104,51 +103,13 @@ export function signals(stats, liked, now) {
   return { love, skipPenalty, artistSkip };
 }
 
-// ---- Time of day (TimeOfDay) ------------------------------------------------------------------------------------------
-export const PARTS = [
-  { id: 'morning', label: 'Morning', shelf: 'Your morning picks' },
-  { id: 'afternoon', label: 'Afternoon', shelf: 'Afternoon focus' },
-  { id: 'evening', label: 'Evening', shelf: 'Your evening picks' },
-  { id: 'night', label: 'Late night', shelf: 'Late-night chill' },
-];
-export const partOfHour = (h) => (h >= 5 && h < 12 ? 0 : h >= 12 && h < 17 ? 1 : h >= 17 && h < 22 ? 2 : 3);
-export const partNow = (ms = Date.now()) => partOfHour(new Date(ms).getHours());
-/** Laplace-smoothed: how much more (> 1) or less (< 1) than its overall share a song is played in [part]. */
-export function affinity(b, part) {
-  if (!b) return 1; const total = b.reduce((a, x) => a + x, 0);
-  if (total <= 0) return 1;
-  return ((b[part] || 0) + 1) / (total + 4) * 4;
-}
-export function artistAffinity(stats, part) {
-  const sum = new Map();
-  for (const s of stats) {
-    if (!s.dp) continue;
-    for (const a of artists(s.t)) { const acc = sum.get(a) || [0, 0, 0, 0]; s.dp.forEach((v, i) => { acc[i] += v || 0; }); sum.set(a, acc); }
-  }
-  const out = new Map(); for (const [a, b] of sum) out.set(a, affinity(b, part)); return out;
-}
-const daypartBoost = (aff) => (aff > 1 ? Math.min(0.4, (aff - 1) * 0.4) : -Math.min(0.1, (1 - aff) * 0.1));
-/** Songs the user tends to play at this part of the day (2+ plays in it, above their overall share). */
-export function picksFor(stats, part, now, limit = 20) {
-  const rows = [];
-  for (const s of stats) {
-    const inPart = s.dp?.[part] || 0;
-    if (inPart < 2) continue;
-    const a = affinity(s.dp, part); if (a <= 1) continue;
-    rows.push([s.t, inPart * a * decay(s.last || 0, now)]);
-  }
-  rows.sort((x, y) => y[1] - x[1]);
-  const seen = new RecordingSet();
-  return rows.map((r) => r[0]).filter((t) => seen.add(t)).slice(0, limit);
-}
-
 // ---- Autoplay ranking (Taste.autoplayRankedDetailed) + Diversity -----------------------------------------------------
 const prior = (i) => 1 / Math.pow(1 + i, 0.6);
 /**
  * Dedupes [candidates] against the queue, recent history and each other (same id or same recording), then scores:
- * prior(rank) + artist + liked + love + time of day − artist skips − song skip penalty. Best first, stable.
+ * prior(rank) + artist + liked + love − artist skips − song skip penalty. Best first, stable.
  */
-export function rankCandidates(candidates, { queue = [], recent = [], weights, likedIds, sig, dayAff, blocked } = {}) {
+export function rankCandidates(candidates, { queue = [], recent = [], weights, likedIds, sig, blocked } = {}) {
   const seenIds = new Set(); const seenKeys = new RecordingSet();
   for (const t of [...queue, ...recent]) { seenIds.add(t.id); seenKeys.add(t); }
   const unique = candidates.filter((t) => t?.title && !seenIds.has(t.id) && (seenIds.add(t.id), true) && seenKeys.add(t) && !isBlocked(t, blocked));
@@ -157,10 +118,9 @@ export function rankCandidates(candidates, { queue = [], recent = [], weights, l
   return unique.map((t, i) => {
     const a = artists(t); const k = recKey(t);
     const aw = Math.max(0, ...a.map((x) => weights?.get(x) || 0));
-    const tod = dayAff?.size ? daypartBoost(Math.max(1e-9, ...a.map((x) => dayAff.get(x) || 1))) : 0;
     const love = sig?.love?.get(k) || 0;
     const skip = sig ? Math.max(0, ...a.map((x) => sig.artistSkip.get(x) || 0)) + (sig.skipPenalty.get(k) || 0) : 0;
-    const sc = 1.0 * prior(i) + 0.55 * (aw / maxW) + (likedIds?.has(t.id) ? 0.45 : 0) + 0.4 * love + tod - skip;
+    const sc = 1.0 * prior(i) + 0.55 * (aw / maxW) + (likedIds?.has(t.id) ? 0.45 : 0) + 0.4 * love - skip;
     return { t, s: sc, i };
   }).sort((x, y) => y.s - x.s || x.i - y.i);
 }
@@ -210,75 +170,6 @@ export const unblocked = (list, blocked) => (blocked && (blocked.songs?.length |
 export function greeting(h = new Date().getHours()) {
   return h >= 5 && h < 12 ? 'Good morning' : h >= 12 && h < 17 ? 'Good afternoon' : h >= 17 && h < 22 ? 'Good evening' : 'Late night vibes';
 }
-export function ago(at, now = Date.now()) {
-  const m = Math.max(0, now - at) / 6e4;
-  if (m < 2) return 'Just now'; if (m < 60) return `${Math.floor(m)} min ago`; if (m < 1440) return `${Math.floor(m / 60)} h ago`;
-  if (m < 2880) return 'Yesterday'; if (m < 10080) return `${Math.floor(m / 1440)} days ago`;
-  if (m < 86400) { const w = Math.floor(m / 10080); return `${w} week${w > 1 ? 's' : ''} ago`; }
-  return 'Earlier';
-}
-/** "Your top artists": songs grouped by main artist, ranked by decayed plays; needs 3 artists with 3+ plays. */
-export function topArtists(stats, now, { minPlays = 3, minArtists = 3, limit = 12 } = {}) {
-  const groups = new Map();
-  for (const s of stats) { if (!(s.plays > 0) || !s.t?.artist) continue; const k = mainArtistKey(s.t.artist); if (!k) continue; (groups.get(k) || groups.set(k, []).get(k)).push(s); }
-  const rows = [];
-  for (const ss of groups.values()) {
-    const plays = ss.reduce((a, s) => a + s.plays, 0); if (plays < minPlays) continue;
-    const sc = ss.reduce((a, s) => a + (s.plays + 2 * (s.repeats || 0)) * decay(s.last || 0, now), 0);
-    const songs = ss.slice().sort((a, b) => b.plays - a.plays);
-    const id = songs.map((s) => s.t.artists?.find((a) => a.id)?.id).find(Boolean) || null;
-    rows.push([{ name: mainArtistDisplay(songs[0].t.artist), id, art: songs.find((s) => s.t.art)?.t.art || '', plays, tracks: songs.map((s) => s.t) }, sc]);
-  }
-  rows.sort((a, b) => b[1] - a[1]);
-  return rows.length < minArtists ? [] : rows.slice(0, limit).map((r) => r[0]);
-}
-/** "Made for you": one Daily Mix per top artist (each with 2+ songs), billed "A, B and C". */
-export function dailyMixes(top, limit = 4) {
-  const usable = top.filter((a) => a.tracks.length >= 2);
-  if (usable.length < 2) return [];
-  return usable.slice(0, limit).map((a, i) => {
-    const others = usable.filter((x) => x.name !== a.name).slice(i, i + 2).map((x) => x.name);
-    const ns = [a.name, ...others];
-    return { n: i + 1, title: `Daily Mix ${i + 1}`, names: ns.length >= 3 ? `${ns[0]}, ${ns[1]} and ${ns[2]}` : ns.join(' and '), art: a.art, seeds: a.tracks.slice(0, 6) };
-  });
-}
-/** "Forgotten favourites": played 3+ times, not in 21+ days. */
-export function forgotten(stats, now, limit = 20) {
-  const cut = now - 21 * DAY;
-  const rows = stats.filter((s) => s.plays >= 3 && s.last > 0 && s.last < cut).sort((a, b) => b.plays - a.plays).map((s) => s.t);
-  return rows.length < 4 ? [] : rows.slice(0, limit);
-}
-/** "Rewind": the 365-day favourites not played in the last 30 days. */
-export function rewind(stats, history, now, limit = 20) {
-  const cut = now - 30 * DAY;
-  const recent = new Set(history.filter((h) => h.at >= cut).map((h) => h.id));
-  const seen = new RecordingSet();
-  const rows = stats.filter((s) => s.plays > 0 && s.last > 0 && s.last < cut && !recent.has(s.t.id))
-    .map((s) => [s.t, decay(s.last, now, 365) * (s.plays + 2 * (s.repeats || 0))]).sort((a, b) => b[1] - a[1])
-    .map((r) => r[0]).filter((t) => seen.add(t)).slice(0, limit);
-  return rows.length < 4 ? [] : rows;
-}
-/** The newest YouTube song in History, the seed for "More like …". */
-export const moreLikeSeed = (history) => history.find((t) => t.src === 'yt' && t.kind !== 'video') || null;
-/** "Because you played …" seed: the most recent song played at least twice. */
-export const becauseSeed = (stats) => stats.filter((s) => s.plays >= 2 && s.t.kind !== 'video').sort((a, b) => b.last - a.last)[0]?.t || null;
-export const shortTitle = (s, max = 28) => { s = String(s || '').trim(); return s.length <= max ? s : s.slice(0, max).trimEnd() + '…'; };
-
-/** Daylist: the listener's own played songs ranked for this moment, with the autoplay diversity pass. Needs 30 played songs. */
-export function daylist(stats, liked, now, blocked, batch = 20) {
-  const played = stats.filter((s) => s.plays > 0 && s.t.kind !== 'video' && !isBlocked(s.t, blocked));
-  if (played.length < 30) return null;
-  const d = new Date(now); const part = partOfHour(d.getHours()); const wd = d.getDay(); const weekday = wd > 0 && wd < 6;
-  const title = weekday ? ['Morning starter', 'Afternoon focus', 'Evening wind-down', PARTS[3].shelf][part]
-    : part === 3 ? (wd === 6 ? 'Saturday night' : 'Sunday night') : PARTS[part].shelf;
-  played.sort((a, b) => score(b, false, 0, now) - score(a, false, 0, now));
-  const ranked = rankCandidates(played.map((s) => s.t), {
-    weights: artistWeights(stats, liked, now), likedIds: new Set(liked.map((t) => t.id)), sig: signals(stats, liked, now), dayAff: artistAffinity(stats, part),
-  });
-  const tracks = diversify(ranked, batch, { playedIds: new Set(played.map((s) => s.t.id)), exploreShare: 0 });
-  return tracks.length ? { title, sub: 'Changes through the day', tracks } : null;
-}
-
 // ---- Search re-rank (SearchTop.rerank) ------------------------------------------------------------------------------
 /** Exact artist matches first, then source order with a small personal lift (artist weight 70 %, liked 30 %, max 0.25). */
 export function rerankSearch(query, results, weights, likedIds) {
@@ -311,32 +202,3 @@ export class ErrorSkipGuard {
   }
 }
 
-// ---- Wrapped (Wrapped.kt): stats for a week / month / year / all time from the play log --------------------------------
-export function wrapped(log, tracksById, range = 'month', now = Date.now()) {
-  const since = range === 'week' ? now - 7 * DAY : range === 'month' ? now - 30 * DAY : range === 'year' ? now - 365 * DAY : 0;
-  const rows = log.filter((r) => r[1] >= since);
-  const songs = new Map(); const arts = new Map(); const days = new Set(); const tod = [0, 0, 0, 0];
-  let seconds = 0; let prev = null; const repeats = new Map();
-  for (const [id, at] of rows) {
-    const t = tracksById[id]?.t; if (!t) continue;
-    songs.set(id, (songs.get(id) || 0) + 1);
-    const a = mainArtistDisplay(t.artist); if (a) { const k = mainArtistKey(t.artist); const cur = arts.get(k) || { name: a, n: 0, art: t.art, id: t.artists?.find((x) => x.id)?.id || null }; cur.n++; arts.set(k, cur); }
-    const d = new Date(at); days.add(d.toDateString()); tod[partOfHour(d.getHours())]++;
-    seconds += t.duration || 180;
-    if (prev === id) repeats.set(id, (repeats.get(id) || 0) + 1);
-    prev = id;
-  }
-  // Streak: consecutive days ending today (or yesterday) across the whole log.
-  const all = new Set(log.map((r) => new Date(r[1]).toDateString()));
-  let streak = 0; const d = new Date(now);
-  if (!all.has(d.toDateString())) d.setDate(d.getDate() - 1);
-  while (all.has(d.toDateString())) { streak++; d.setDate(d.getDate() - 1); }
-  const topSongs = [...songs].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([id, n]) => ({ track: tracksById[id].t, n }));
-  const topArtistsW = [...arts.values()].sort((a, b) => b.n - a.n).slice(0, 10);
-  const rep = [...repeats].sort((a, b) => b[1] - a[1])[0];
-  const fav = tod.indexOf(Math.max(...tod));
-  return {
-    plays: rows.length, songs: songs.size, days: days.size, streak, seconds, topSongs, topArtists: topArtistsW, tod,
-    favTime: rows.length ? PARTS[fav].label : '', mostRepeated: rep ? { track: tracksById[rep[0]]?.t, n: rep[1] + 1 } : null,
-  };
-}

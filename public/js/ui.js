@@ -1,9 +1,7 @@
-// Small UI toolkit: escaping, rows and cards, menus, dialogs, toast, and the artwork-driven colour scheme.
-import { icon } from './icons.js?v=22';
-import { player } from './player.js?v=22';
-import * as S from './store.js?v=22';
-import * as DL from './downloads.js?v=22';
-import { shareTrack, THEME_PRESETS } from './extras.js?v=22';
+// Small UI toolkit: escaping, rows and cards, menus, dialogs, toast, share, and the artwork-driven colour scheme.
+import { icon } from './icons.js?v=24';
+import { player } from './player.js?v=24';
+import * as S from './store.js?v=24';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -28,7 +26,7 @@ export function resetRegistry() { lists = {}; n = 0; }
 export function reg(arr) { const id = 'L' + (++n); lists[id] = arr; return id; }
 export const listOf = (id) => lists[id] || [];
 
-export const srcTag = (t) => (t.src === 'js' ? '<span class="tag">JS</span>' : t.kind === 'video' ? '<span class="tag">VIDEO</span>' : '');
+export const srcTag = (t) => (t.src === 'js' ? '<span class="tag">JS</span>' : '');
 
 export function trackRow(t, list, i, { num = false, showArt = true } = {}) {
   const now = player.current?.id === t.id;
@@ -130,8 +128,8 @@ const mainArtist = (t) => String(t.artist || '').split(/\s*(?:,|&|\sfeat\.?\s|\s
 const artistKey = (t) => mainArtist(t).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, '').trim();
 
 /**
- * The song menu (ContextMenus.kt listMenuItems): header strip, Like · Download · Share chips, then Play from here /
- * Play only this / Shuffle the list, Play next, Add to queue, Add to playlist, radio, Pin to Home, Go to artist /
+ * The song menu: header strip, Like · Share chips, then Play from here /
+ * Play only this / Shuffle the list, Play next, Add to queue, Add to playlist, radio, Go to artist /
  * album, and Not interested / Don't recommend this artist.
  */
 export function trackMenu(anchor, t, opts = {}) {
@@ -139,7 +137,7 @@ export function trackMenu(anchor, t, opts = {}) {
   const { list = null, index = -1, extra = [] } = opts;
   const liked = S.isLiked(t.id); const isCur = player.current?.id === t.id;
   const artist = t.artists?.find((a) => a.id);
-  const songs = (list || []).filter((x) => x && (x.kind === 'song' || x.kind === 'video' || x.src === 'local'));
+  const songs = (list || []).filter((x) => x && (x.kind === 'song' || x.kind === 'video'));
   const at = songs.indexOf(t);
   const entries = [];
   if (songs.length > 1 && at >= 0) entries.push({ icon: 'playlist_play', label: 'Play from here', trailing: `${songs.length - at} songs`, run: () => player.playList(songs, at) });
@@ -149,12 +147,11 @@ export function trackMenu(anchor, t, opts = {}) {
   if (!isCur) entries.push({ icon: 'queue_play_next', label: 'Play next', run: () => { player.playNext(t); toast('Plays next'); } });
   entries.push({ icon: 'queue_music', label: 'Add to queue', run: () => { player.addToQueue(t); toast('Added to queue'); } });
   entries.push({ icon: 'playlist_add', label: 'Add to playlist', run: () => pickPlaylist([t]) });
-  if (t.src !== 'local') entries.push({ icon: 'all_inclusive', label: 'Start radio from this song', run: () => startRadio(t) });
-  if (t.src !== 'local') entries.push({ icon: S.isPinned(t.id) ? 'push_pin_f' : 'push_pin', label: S.isPinned(t.id) ? 'Unpin from Home' : 'Pin to Home', run: () => toast(S.togglePin(t) ? 'Pinned to your Home' : 'Unpinned from Home') });
+  entries.push({ icon: 'all_inclusive', label: 'Start radio from this song', run: () => startRadio(t) });
   if (artist) entries.push({ icon: 'person', label: 'Go to artist', run: () => go('#/page/' + encodeURIComponent(artist.id)) });
   if (t.albumId) entries.push({ icon: 'album', label: 'Go to album', run: () => go('#/page/' + encodeURIComponent(t.albumId)) });
   if (extra.length) entries.push('-', ...extra.filter((e) => e !== '-'));
-  if (t.src !== 'local') {
+  {
     entries.push('-');
     entries.push({ icon: 'block', label: 'Not interested', run: () => { S.blockSong(t); toast('Got it. It won\u2019t be recommended', { label: 'Undo', run: () => S.unblock('song', t.id) }); if (isCur && player.queue.length > player.index + 1) player.next(); } });
     const k = artistKey(t);
@@ -163,14 +160,13 @@ export function trackMenu(anchor, t, opts = {}) {
   const caption = at >= 0 && songs.length > 1 ? `Song ${at + 1} of ${songs.length} · ${t.artist}` : t.artist;
   const chips = [
     { icon: 'favorite', on: liked, label: liked ? 'Liked' : 'Like', run: () => toast(S.toggleLike(t) ? 'Added to Liked songs' : 'Removed from Liked songs') },
-    ...(t.src !== 'local' ? [{ icon: t.downloaded ? 'check' : 'download', on: !!t.downloaded, label: t.downloaded ? 'Saved' : 'Download', run: () => (t.downloaded ? toast('Already downloaded') : downloadFlow(t)) }] : []),
     { icon: 'share', label: 'Share', run: async () => { const r = await shareTrack(t).catch(() => 'copied'); toast(r === 'shared' ? 'Shared' : 'Link copied'); } },
   ];
   menu(anchor, entries, `<div class="mh"><img src="${img(t.art)}" alt=""><div style="min-width:0"><div class="ell" style="font-weight:600">${esc(t.title)}</div><div class="ell dim" style="font-size:13px">${esc(caption)}</div></div></div>`, chips);
 }
 
 export async function startRadio(t) {
-  const { related } = await import('./api.js?v=22');
+  const { related } = await import('./api.js?v=24');
   toast('Starting radio…');
   try {
     const r = await related(t.id);
@@ -181,35 +177,6 @@ export async function startRadio(t) {
   } catch (e) { toast(e.message); }
 }
 
-/** Download a track for offline: JioSaavn direct; YouTube via its JioSaavn match (YT streams have no CORS). */
-export async function downloadFlow(t) {
-  try {
-    if (await DL.isDownloaded(t.id)) { toast('Already downloaded'); return true; }
-    toast(`Downloading ${t.title}…`);
-    let last = -1;
-    const onProgress = (f) => { const pc = Math.round((typeof f === 'number' ? f : f?.ratio ?? f?.fraction ?? 0) * 100); if (pc >= last + 25 && pc < 100) { last = pc; toast(`Downloading ${t.title}… ${pc}%`); } };
-    if (t.src === 'js') {
-      let track = t;
-      if (!t.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js?v=22'); const st = await stream(t.id); track = { ...t, urls: [{ q: st.kbps || 320, url: st.url }] }; }
-      await DL.downloadTrack(track, { onProgress });
-    } else if (t.src === 'local') { toast('Local file is already on this device'); return false; }
-    else {
-      const { match } = await import('./api.js?v=22');
-      const alt = await match(t, 'js').then((r) => r.track).catch(() => null);
-      if (!alt) { toast("Couldn't download: no JioSaavn match for this YouTube song"); return false; }
-      let track = alt;
-      if (!alt.urls?.some((u) => u?.url)) { const { stream } = await import('./api.js?v=22'); const st = await stream(alt.id); track = { ...alt, urls: [{ q: st.kbps || 320, url: st.url }] }; }
-      await DL.downloadTrack({ ...track, id: t.id, title: t.title, artist: t.artist, artists: t.artists, art: t.art, videoId: t.videoId, src: t.src, kind: t.kind }, { onProgress });
-    }
-    toast(`Downloaded ${t.title}`);
-    return true;
-  } catch (e) { toast(`Download failed: ${e.message || e}`); return false; }
-}
-export async function downloadAllFlow(tracks) {
-  let ok = 0, fail = 0;
-  for (const t of tracks) { (await downloadFlow(t)) ? ok++ : fail++; }
-  toast(`Downloads: ${ok} saved${fail ? `, ${fail} failed` : ''}`);
-}
 export function copyLink(t) {
   const url = t.src === 'js' ? `https://www.jiosaavn.com/search/song/${encodeURIComponent(t.title)}` : `https://music.youtube.com/watch?v=${t.videoId}`;
   navigator.clipboard?.writeText(url).then(() => toast('Link copied'), () => toast(url));
@@ -268,6 +235,25 @@ export function pickPlaylist(tracks) {
   });
 }
 
+// ---- share (OS share sheet, clipboard fallback) ---------------------------------------------------------------------------------
+const trackUrl = (t) => (t?.src === 'yt' && t.videoId ? 'https://music.youtube.com/watch?v=' + encodeURIComponent(t.videoId)
+  : t?.src === 'js' ? 'https://www.jiosaavn.com/search/' + encodeURIComponent([t.title, mainArtist(t)].filter(Boolean).join(' ')) : '');
+export async function shareTrack(track) {
+  const url = trackUrl(track);
+  const head = [track?.title || 'Song', mainArtist(track)].filter(Boolean).join(' — ');
+  if (navigator.share) {
+    try { await navigator.share({ title: track?.title || 'UpZe', text: head, ...(url ? { url } : {}) }); return 'shared'; }
+    catch (e) { if (e?.name === 'AbortError') throw e; }
+  }
+  const text = url ? head + '\n' + url : head;
+  if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return 'copied'; }
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.cssText = 'position:fixed;opacity:0';
+  document.body.appendChild(ta); ta.select();
+  try { if (!document.execCommand('copy')) throw new Error('copy failed'); } finally { ta.remove(); }
+  return 'copied';
+}
+
 // ---- artwork colours: the app's dynamic scheme (ArtTheme / softScheme), computed from a 32 px sample ----------------------
 const colorCache = new Map();
 export function artColors(url) {
@@ -303,14 +289,6 @@ export function artColors(url) {
     im.src = url;
   });
 }
-function hsl(r, g, b) {
-  r /= 255; g /= 255; b /= 255;
-  const max = Math.max(r, g, b); const min = Math.min(r, g, b); const l = (max + min) / 2;
-  if (max === min) return [0, 0, l];
-  const d = max - min; const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  const h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  return [h / 6, s, l];
-}
 
 /** Applies the theme: base (dark/light/black), accent, surfaces tinted by the artwork when "Colours from artwork" is on. */
 export function applyTheme(colors) {
@@ -324,16 +302,6 @@ export function applyTheme(colors) {
   ['--canvas', '--s1', '--s2', '--s3', '--accent', '--on-accent', '--accent-c', '--text2', '--seed'].forEach((v) => st.removeProperty(v));
   // The player's stage tone follows the artwork always (AuraPlayer bgSeed), whatever the app's colour setting.
   if (colors) st.setProperty('--seed', `hsl(${Math.round(colors.h * 360)} ${Math.round(Math.max(0.3, Math.min(0.7, colors.s + 0.12)) * 100)}% 46%)`);
-  const preset = THEME_PRESETS.find((x) => x.id === S.settings.themePreset);
-  if (preset) {
-    root.dataset.theme = preset.settings?.theme === 'light' ? 'light' : 'dark';
-    root.dataset.black = preset.settings?.pureBlack ? '1' : '0';
-    root.dataset.motion = preset.settings?.reduceMotion ? 'reduce' : '';
-    for (const [k, v] of Object.entries(preset.vars || {})) st.setProperty(k, v);
-    if (preset.accent) st.setProperty('--accent', preset.accent);
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', preset.vars?.['--canvas'] || '#0F0F12');
-    return;
-  }
   const c = S.settings.artColors ? colors : null;
   if (c) {
     const H = Math.round(c.h * 360); const sat = Math.round(c.s * 100);

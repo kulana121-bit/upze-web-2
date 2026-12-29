@@ -1,15 +1,13 @@
-// "Aura" Now Playing, as in the Android app's latest AuraPlayer.kt: one calm stage tone taken from the artwork (no blur,
+// "Aura" Now Playing, as in the Android app's AuraPlayer.kt: one calm stage tone taken from the artwork (no blur,
 // no drifting orbs), the floating cover that breathes while playing, a lyrics capsule, a slim seek bar that swells when
 // touched, the morphing play button with Shuffle / Repeat toggles, and the Lyrics · Up next · Related · Tools chips.
-// A pane (Up next, Lyrics, Related, Credits) replaces the cover with a mini header + pane card + pane switcher.
-import * as api from './api.js?v=22';
-import * as S from './store.js?v=22';
-import { icon } from './icons.js?v=22';
-import { player } from './player.js?v=22';
-import { $, esc, img, imgBig, fmt, reg, trackRow, toast, menu, trackMenu, go, artColors, applyTheme, listOf, prompt } from './ui.js?v=22';
-import { dragReorder } from './views.js?v=22';
-import { Visualizer } from './playerfx.js?v=22';
-import { shareLyricsCard } from './extras.js?v=22';
+// A pane (Up next, Lyrics, Related, Credits) replaces the cover with a mini header + pane card.
+import * as api from './api.js?v=24';
+import * as S from './store.js?v=24';
+import { icon } from './icons.js?v=24';
+import { player } from './player.js?v=24';
+import { $, esc, img, imgBig, fmt, reg, trackRow, toast, menu, trackMenu, go, artColors, applyTheme, listOf, prompt } from './ui.js?v=24';
+import { dragReorder } from './views.js?v=24';
 
 const PANES = [['queue', 'queue_music', 'Up next'], ['lyrics', 'lyrics', 'Lyrics'], ['related', 'explore', 'Related'], ['credits', 'info', 'Credits']];
 let pane = null; // null = the cover + deck
@@ -23,18 +21,12 @@ export function mountNowPlaying() {
   <div class="np-top">
     <button class="iconbtn" data-np-close aria-label="Collapse player">${icon('keyboard_arrow_down')}</button>
     <div class="np-mid">
-      <div class="sv-switch hidden" id="sv-switch" role="tablist" aria-label="Song or video"><span class="sv-thumb"></span>
-        <button data-sv="AUDIO" role="tab">${icon('music_note')}Song</button><button data-sv="VIDEO" role="tab">${icon('videocam')}Video</button></div>
       <div class="from" id="np-fromwrap"><span>Playing from</span><b class="ell" id="np-from">Your queue</b></div>
     </div>
     <button class="iconbtn" data-np-more aria-label="More options">${icon('more_horiz')}</button>
   </div>
   <div class="np-body" id="np-body">
     <div class="np-stage" id="np-stage">
-      <div class="np-video-stage hidden" id="np-vstage">
-        <div class="np-vscreen" id="np-vscreen"><img id="np-vposter" alt=""><video id="np-video-el" muted playsinline preload="auto"></video>
-          <button class="np-vpill" id="np-vpill" aria-label="Video quality">${icon('videocam')}<span>Auto</span></button></div>
-      </div>
       <div class="np-cover-box" id="np-art"><div class="np-halo"></div><div class="np-cover" id="np-cover"><img id="np-img" alt="Album art"><i class="vinyl-hole"></i></div><div class="np-heart">${icon('favorite', true)}</div></div>
     </div>
     <div class="np-side">
@@ -52,8 +44,6 @@ export function mountNowPlaying() {
           <button class="iconbtn big" data-next aria-label="Next">${icon('skip_next', true)}</button>
           <button class="modechip" data-repeat aria-label="Repeat">${icon('repeat')}<i></i></button>
         </div>
-        <canvas id="np-viz" class="hidden" aria-hidden="true"></canvas>
-        <div class="viz-note hidden" id="np-viz-note">The visualizer works on JioSaavn, downloaded and local songs</div>
         <div class="achips">
           <button class="achip" data-pane="lyrics">${icon('lyrics')}<span>Lyrics</span></button>
           <button class="achip" data-pane="queue">${icon('playlist_play')}<span>Up next</span></button>
@@ -86,15 +76,12 @@ export function mountNowPlaying() {
     if (b.matches('[data-next]')) { e.stopPropagation(); return player.next(); }
     if (b.matches('[data-shuffle]')) return player.toggleShuffle();
     if (b.matches('[data-repeat]')) return player.cycleRepeat();
-    if (b.dataset.sv) { player.setVideoMode(b.dataset.sv === 'VIDEO'); return paintVideo(); }
-    if (b.matches('#np-vpill')) return qualityMenu(b);
     if (b.matches('[data-tools]')) return toolsMenu(b);
-    if (b.matches('[data-lyr-share]')) return shareCurrentLine();
     if (b.matches('[data-pane-close]')) return setPane(null);
     if (b.dataset.pane) return setPane(pane === b.dataset.pane && b.closest('.ptabs') ? null : b.dataset.pane);
     if (b.matches('[data-clear-queue]')) return player.clearUpcoming();
     if (b.matches('[data-save-queue]')) return saveQueueAsPlaylist();
-    if (b.matches('[data-queues]')) return import('./home.js?v=22').then((h) => h.queuesDialog());
+    if (b.matches('[data-queues]')) return import('./home.js?v=24').then((h) => h.queuesDialog());
     if (b.matches('[data-artist]')) { close(); go('#/page/' + encodeURIComponent(b.dataset.artist)); }
   });
   $('#np-by').addEventListener('click', (e) => { const a = e.target.closest('[data-artist]'); if (a) { close(); go('#/page/' + encodeURIComponent(a.dataset.artist)); } });
@@ -134,8 +121,6 @@ export function mountNowPlaying() {
   np.querySelector('.np-top').addEventListener('touchstart', (e) => { ty = e.touches[0].clientY; }, { passive: true });
   np.querySelector('.np-top').addEventListener('touchend', (e) => { if (ty != null && e.changedTouches[0].clientY - ty > 80) close(); ty = null; });
 
-  player.attachVideo($('#np-video-el'));
-  player.addEventListener('video', paintVideo);
   bindSeek($('#np-seek'));
   player.addEventListener('track', () => { if (isOpen()) { paint(); loadLyricsData(); if (pane) renderPane(); } });
   player.addEventListener('state', () => { if (isOpen()) paintState(); });
@@ -151,28 +136,8 @@ function setPane(p) {
   $('#np-deck').classList.toggle('hidden', !!p);
   document.querySelectorAll('#np [data-pane]').forEach((b) => b.classList.toggle('on', b.dataset.pane === p));
   if (p) { paintMini(); renderPane(); } else { lastLine = -1; }
-  paintViz();
 }
 
-let viz = null;
-function paintViz() {
-  const cv = $('#np-viz'); if (!cv) return;
-  const on = S.settings.visualizer && !pane;
-  const analyser = on ? player.getAnalyser() : null;
-  cv.classList.toggle('hidden', !on || !analyser);
-  $('#np-viz-note').classList.toggle('hidden', !on || !!analyser);
-  if (on && analyser && isOpen()) {
-    if (!viz) viz = new Visualizer(cv, { bars: 36 });
-    viz.attach(analyser);
-    viz.setColor?.(getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());
-    viz.start();
-  } else viz?.stop();
-}
-async function shareCurrentLine() {
-  const t = player.current; if (!t || !lyr?.lines?.length) return toast('Lyrics are still loading');
-  const line = (lastLine >= 0 && lyr.lines[lastLine]?.text) || lyr.lines.find((l) => l.text)?.text || t.title;
-  try { const r = await shareLyricsCard({ line, title: t.title, artist: t.artist, art: t.art }); toast(r === 'shared' ? 'Lyrics card shared' : 'Lyrics card saved'); } catch (e) { toast(e.message || 'Share failed'); }
-}
 export const isOpen = () => $('#np').classList.contains('open');
 export function open(p) {
   if (!player.current) return;
@@ -185,7 +150,7 @@ export function open(p) {
 }
 export function close() {
   if (!isOpen()) return;
-  viz?.stop(); const np = $('#np'); np.classList.remove('open');
+  const np = $('#np'); np.classList.remove('open');
   setTimeout(() => { if (!np.classList.contains('open')) np.style.visibility = ''; }, 420);
   if (history.state?.np) history.back();
 }
@@ -214,31 +179,11 @@ function paint() {
     artColors(t.art).then(applyTheme);
   }
   document.documentElement.dataset.cover = S.settings.coverShape || 'square';
-  paintVideo(); paintLike(); paintState(); paintTime(player.position); paintViz(); paintMini();
+  paintLike(); paintState(); paintTime(player.position); paintMini();
 }
 function paintMini() {
   const t = player.current; if (!t || !pane) return;
   $('#np-mini-img').src = img(t.art).replace(/&amp;/g, '&'); $('#np-mini-t').textContent = t.title; $('#np-mini-a').textContent = t.artist;
-}
-function paintVideo() {
-  const t = player.current;
-  const isVideoSong = !!(t && (t.src === 'yt' || t.kind === 'video' || t.videoId));
-  const on = player.videoMode && isVideoSong;
-  const sw = $('#sv-switch'); if (!sw) return;
-  sw.classList.toggle('hidden', !isVideoSong);
-  $('#np-fromwrap').classList.toggle('hidden', isVideoSong);
-  sw.classList.toggle('video', on);
-  sw.querySelectorAll('[data-sv]').forEach((b) => b.classList.toggle('on', (b.dataset.sv === 'VIDEO') === on));
-  $('#np-vstage').classList.toggle('hidden', !on);
-  $('#np-art').classList.toggle('hidden', on);
-  if (t && on) $('#np-vposter').src = t.art || '';
-  const q = S.settings.videoQuality;
-  $('#np-vpill span').textContent = q === 'auto' ? (player.videoHeight ? `Auto · ${player.videoHeight}p` : 'Auto') : `${q}p`;
-}
-function qualityMenu(anchor) {
-  const heights = [...new Set(player.videoRenditions.map((r) => r.height))].sort((a, b) => b - a);
-  menu(anchor, [{ icon: S.settings.videoQuality === 'auto' ? 'check' : 'auto_awesome', label: 'Auto', run: () => player.setVideoQuality('auto') },
-    ...heights.map((h) => ({ icon: String(S.settings.videoQuality) === String(h) ? 'check' : 'videocam', label: h + 'p', run: () => player.setVideoQuality(String(h)) }))]);
 }
 function paintLike() {
   const t = player.current; const on = !!(t && S.isLiked(t.id));
@@ -254,14 +199,12 @@ function paintState() {
   const err = $('#np-err'); err.classList.toggle('hidden', !player.error); err.textContent = player.error ? "Couldn't play this song" : '';
   $('#np-src').textContent = player.error ? '' : player.via || '';
   paintTools();
-  if (S.settings.visualizer && isOpen() && !pane) paintViz();
 }
-/** Tools chip: "Tools" when nothing is on, else one badge per active tool (sleep minutes, EQ, speed). */
+/** Tools chip: "Tools" when nothing is on, else a badge per active tool (sleep, speed). */
 function paintTools() {
   const b = $('#np-tools'); if (!b) return;
   const badges = [];
   if (player.sleep) badges.push(`<span class="tbadge">${icon('bedtime')}</span><b>${player.sleep.end ? 'Song' : Math.ceil((player.sleep.until - Date.now()) / 60000) + 'm'}</b>`);
-  if (S.settings.eqOn) badges.push(`<span class="tbadge">${icon('equalizer')}</span>`);
   if (S.settings.speed !== 1) badges.push(`<span class="tbadge">${icon('speed')}</span><b>${S.settings.speed}×</b>`);
   const html = badges.length ? badges.join('') : `${icon('tune')}<span>Tools</span>`;
   if (b.dataset.h !== html) { b.dataset.h = html; b.innerHTML = html; }
@@ -300,7 +243,7 @@ function renderPane() {
     const id = reg(relList);
     body.innerHTML = relList.length ? `<div class="qhead"><span>Songs like ${esc(t.title)}</span></div><div class="tracks">${relList.map((x, i) => trackRow(x, id, i)).join('')}</div>` : '<div class="empty">Nothing related found.</div>';
   } else if (pane === 'credits') {
-    const src = t.src === 'js' ? 'JioSaavn' : t.src === 'local' ? 'This device' : 'YouTube Music';
+    const src = t.src === 'js' ? 'JioSaavn' : 'YouTube Music';
     const link = t.src === 'yt' && t.videoId ? `https://music.youtube.com/watch?v=${encodeURIComponent(t.videoId)}` : t.src === 'js' ? `https://www.jiosaavn.com/search/song/${encodeURIComponent(t.title)}` : '';
     const row = (k, v) => (v ? `<div class="crow"><span>${k}</span><b>${v}</b></div>` : '');
     body.innerHTML = `<div class="credits"><img src="${img(t.art)}" alt=""><h3>${esc(t.title)}</h3>
@@ -334,7 +277,7 @@ function drawLyrics() {
   const body = $('#pane-body');
   if (lyr === undefined) { body.innerHTML = '<div class="empty">Looking for lyrics…</div>'; return; }
   if (!lyr) { body.innerHTML = `<div class="empty">${icon('lyrics')}<h3>No lyrics for this song</h3><div>Lyrics come from LRCLIB, a free community library.</div></div>`; return; }
-  body.innerHTML = `<div class="lyr-top"><button class="btn tonal sm" data-lyr-share>${icon('share')}Share line</button></div><div class="lyrics ${lyr.synced ? '' : 'plain'}">${lyr.lines.map((l) => `<p ${lyr.synced ? `data-t="${l.t}"` : ''}>${esc(l.text) || '♪'}</p>`).join('')}<div class="dim" style="font-size:12px;margin-top:30px">Lyrics: LRCLIB · tap a line to jump there</div></div>`;
+  body.innerHTML = `<div class="lyrics ${lyr.synced ? '' : 'plain'}">${lyr.lines.map((l) => `<p ${lyr.synced ? `data-t="${l.t}"` : ''}>${esc(l.text) || '♪'}</p>`).join('')}<div class="dim" style="font-size:12px;margin-top:30px">Lyrics: LRCLIB · tap a line to jump there</div></div>`;
   lastLine = -1;
   syncLyrics(player.position, true);
 }
@@ -364,14 +307,12 @@ function sleepMenu(anchor) {
 function speedMenu(anchor) {
   menu(anchor, [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 2].map((r) => ({ icon: S.settings.speed === r ? 'check' : 'speed', label: r === 1 ? 'Normal (1x)' : r + '×', run: () => { player.setSpeed(r); paintTools(); } })));
 }
-/** Tools (PlayerTools.kt): Sleep ›, Speed ›, Sound & EQ, Visualizer, Song options. */
+/** Tools: Sleep ›, Speed ›, Song options. */
 function toolsMenu(anchor) {
   const t = player.current;
   menu(anchor, [
     { icon: 'bedtime', label: 'Sleep timer', trailing: player.sleep ? (player.sleep.end ? 'End of song' : `${Math.ceil((player.sleep.until - Date.now()) / 60000)} min`) : 'Off', run: () => sleepMenu(anchor) },
     { icon: 'speed', label: 'Speed', trailing: S.settings.speed === 1 ? 'Normal' : S.settings.speed + '×', run: () => speedMenu(anchor) },
-    { icon: 'equalizer', label: 'Sound & EQ', trailing: S.settings.eqOn ? S.settings.eqPreset : 'Off', run: () => { close(); go('#/settings/sound'); } },
-    { icon: 'graphic_eq', label: 'Visualizer', trailing: S.settings.visualizer ? 'On' : 'Off', run: () => { S.setSetting('visualizer', !S.settings.visualizer); player.applyEq(); paintViz(); } },
     '-',
     { icon: 'more_horiz', label: 'Song options', run: () => t && trackMenu(anchor, t, { list: player.queue, index: player.index }) },
   ]);
